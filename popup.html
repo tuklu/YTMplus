@@ -10,7 +10,11 @@
 
   <header>
     <div class="brand">
-      <span class="brand-logo">▶</span>
+      <svg class="brand-logo" viewBox="0 0 26 26" xmlns="http://www.w3.org/2000/svg">
+        <path d="m13 26c7.176 0 13-5.824 13-13s-5.824-13-13-13-13 5.824-13 13 5.824 13 13 13z" fill="#f03"/>
+        <path d="m20.5 13c0 4.1439-3.3561 7.5-7.5 7.5-4.14386 0-7.5-3.3561-7.5-7.5 0-4.14386 3.35614-7.5 7.5-7.5 4.1439 0 7.5 3.35614 7.5 7.5z" stroke="#fff"/>
+        <path d="m17.75 13-7.5-4.25v8.5z" fill="#fff"/>
+      </svg>
       <span class="brand-name">YTM<span class="brand-plus">+</span></span>
     </div>
     <p class="brand-sub">music.youtube.com</p>
@@ -35,33 +39,18 @@
       <div class="toggle" id="toggle-sync"></div>
     </label>
 
-    <label class="row" data-mode="large">
+    <label class="row" data-mode="followAlong">
       <div class="row-icon">
-        <svg viewBox="0 0 20 20" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
-          <text x="1" y="15" font-size="13" font-family="system-ui,sans-serif" font-weight="700">A</text>
-          <text x="12" y="17" font-size="9"  font-family="system-ui,sans-serif" font-weight="400">a</text>
+        <svg viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <path d="M3 6h6M3 10h4M3 14h8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
+          <path d="M13 4.5l3.5 3.5-3.5 3.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
       </div>
       <div class="row-text">
-        <span class="row-label">Large Lyrics</span>
-        <span class="row-desc">Bigger text with the active line really standing out.</span>
+        <span class="row-label">Follow Along</span>
+        <span class="row-desc">Word-by-word highlighting, when available for a song.</span>
       </div>
-      <div class="toggle" id="toggle-large"></div>
-    </label>
-
-    <label class="row" data-mode="overhaul">
-      <div class="row-icon">
-        <svg viewBox="0 0 20 20" fill="currentColor" xmlns="http://www.w3.org/2000/svg">
-          <path d="M10 2c0 0 1.4 3.2 1.4 8S10 18 10 18s-1.4-3.2-1.4-8S10 2 10 2Z"/>
-          <path d="M2 10c0 0 3.2 1.4 8 1.4s8-1.4 8-1.4-3.2 1.4-8 1.4S2 10 2 10Z"/>
-          <circle cx="10" cy="10" r="1.5"/>
-        </svg>
-      </div>
-      <div class="row-text">
-        <span class="row-label">UI Overhaul</span>
-        <span class="row-desc">Ambient art glow, thin scrollbars, polished controls.</span>
-      </div>
-      <div class="toggle" id="toggle-overhaul"></div>
+      <div class="toggle" id="toggle-followAlong"></div>
     </label>
 
   </main>

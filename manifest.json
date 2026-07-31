@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "name": "YTM+",
-  "version": "1.2.0",
-  "description": "Synced lyrics, large text, and UI polish for YouTube Music.",
+  "version": "0.5.3",
+  "description": "Time-synced lyrics for YouTube Music.",
   "permissions": ["storage"],
   "host_permissions": [
     "https://music.youtube.com/*",
-    "https://lrclib.net/*"
+    "https://lrclib.net/*",
+    "https://ytm-lyrics-proxy.jisnukalita.workers.dev/*"
   ],
   "action": {
     "default_popup": "popup.html",

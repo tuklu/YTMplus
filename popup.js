@@ -1,20 +1,16 @@
 'use strict';
 
 const STORAGE_KEY = 'ytsl-v1';
-const DEFAULTS    = { sync: true, large: false, overhaul: false };
+const DEFAULTS    = { sync: true, followAlong: false };
 
 let modes = { ...DEFAULTS };
 
-// ── Render ─────────────────────────────────────────────────────────────
-
 function render() {
-  ['sync', 'large', 'overhaul'].forEach(mode => {
+  ['sync', 'followAlong'].forEach(mode => {
     document.getElementById(`toggle-${mode}`)
       ?.classList.toggle('on', !!modes[mode]);
   });
 }
-
-// ── Bind row clicks ─────────────────────────────────────────────────────
 
 document.querySelectorAll('.row[data-mode]').forEach(row => {
   row.addEventListener('click', () => {
@@ -24,8 +20,6 @@ document.querySelectorAll('.row[data-mode]').forEach(row => {
     render();
   });
 });
-
-// ── Load initial state ──────────────────────────────────────────────────
 
 chrome.storage.local.get(STORAGE_KEY).then(result => {
   modes = { ...DEFAULTS, ...(result[STORAGE_KEY] || {}) };
