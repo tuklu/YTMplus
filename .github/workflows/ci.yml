@@ -1,0 +1,39 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Syntax check
+        run: for f in *.js worker/*.js; do node --check "$f"; done
+
+      - name: Manifest is valid and its files exist
+        run: |
+          node -e '
+            const fs = require("fs");
+            const m = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+            const files = [
+              ...m.content_scripts.flatMap(c => [...(c.js || []), ...(c.css || [])]),
+              m.action.default_popup,
+              ...Object.values(m.icons || {}),
+            ];
+            const missing = files.filter(f => !fs.existsSync(f));
+            if (missing.length) { console.error("missing:", missing.join(", ")); process.exit(1); }
+          '
+
+      - name: No em or en dashes
+        run: "! git grep -n -P '\\x{2013}|\\x{2014}'"
+
+      - name: Package
+        run: CHROME= ./scripts/build.sh

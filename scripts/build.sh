@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 
 readonly FILES=(manifest.json content.js page-bridge.js styles.css popup.html popup.css popup.js icons LICENSE)
 readonly KEY="${YTM_PLUS_KEY:-$HOME/.config/ytm-plus/ytm-plus.pem}"
-readonly CHROME="${CHROME:-$(command -v chromium || command -v google-chrome-stable || command -v google-chrome || true)}"
+readonly CHROME="${CHROME-$(command -v chromium || command -v google-chrome-stable || command -v google-chrome || true)}"
 
 version=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' manifest.json)
 stage="dist/ytm-plus"
@@ -20,7 +20,7 @@ cp -r "${FILES[@]}" "$stage/"
 echo "dist/ytm-plus-$version.zip"
 
 if [[ -z "$CHROME" ]]; then
-  echo "no chromium/chrome found, skipping .crx (set CHROME=/path/to/chrome)" >&2
+  echo "skipping .crx: CHROME is empty or no browser was found" >&2
   exit 0
 fi
 

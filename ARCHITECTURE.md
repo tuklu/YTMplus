@@ -99,3 +99,4 @@ Store) and a signed `.crx`. The signing key defaults to
 `~/.config/ytm-plus/ytm-plus.pem`, override with `YTM_PLUS_KEY`, and is created
 on first run. Keep it safe and out of the repo: it determines the extension ID
 for self-hosted installs.
+`CHROME= scripts/build.sh` builds the zip only (what CI does).
