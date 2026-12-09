@@ -112,7 +112,7 @@ function pickCandidate(info, duration, title, artist) {
     || null;
 }
 
-// KuGou returns a single placeholder line ("纯音乐，请欣赏" — "instrumental
+// KuGou returns a single placeholder line ("纯音乐，请欣赏", "instrumental
 // music, please enjoy") instead of a proper 404 when it has no real lyrics
 // for a track. Left as-is, that's still a non-null result, so it would
 // "win" content.js's source race and block LRCLib from getting a fair shot
@@ -157,7 +157,7 @@ function decodeBase64Utf8(b64) {
 
 // KuGou's word-timed format: 4-byte "krc1" header, then the rest XORed with
 // a fixed repeating 16-byte key, then zlib-deflated. Algorithm per
-// ddddxxx/LyricsKit (MPL-2.0) — https://github.com/ddddxxx/LyricsKit
+// ddddxxx/LyricsKit (MPL-2.0): https://github.com/ddddxxx/LyricsKit
 const KRC_KEY = [64, 71, 97, 119, 94, 50, 116, 71, 81, 54, 49, 45, 206, 210, 110, 105];
 
 async function decryptKrc(b64) {
@@ -208,7 +208,7 @@ function parseKrc(text) {
     }
     if (words.length) lines.push({ time: +m[1] / 1000, duration: +m[2] / 1000, words });
   }
-  // Same reasoning as isRealLyrics() above — a near-empty result is more
+  // Same reasoning as isRealLyrics() above: a near-empty result is more
   // likely a placeholder/instrumental match than a real song.
   return lines.length >= 3 ? lines : null;
 }

@@ -150,7 +150,7 @@ main {
   background: #ffffff;
 }
 
-/* Active row — icon brightens */
+/* Active row: icon brightens */
 .row:has(.toggle.on) .row-icon {
   color: rgba(255, 255, 255, 0.85);
 }

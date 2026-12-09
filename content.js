@@ -35,7 +35,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 });
 
 // Retries a fetch attempt once on a genuine network-layer failure (not our
-// own timeout, not a song-change abort) — these sources can be transiently flaky.
+// own timeout, not a song-change abort); these sources can be transiently flaky.
 async function withRetry(attempt) {
   try {
     return await attempt();
@@ -50,7 +50,7 @@ function withTimeout(signal) {
   return AbortSignal.any([signal, AbortSignal.timeout(SOURCE_TIMEOUT_MS)]);
 }
 
-// duration is accepted for call-site parity with fetchKuGou but unused —
+// duration is accepted for call-site parity with fetchKuGou but unused:
 // LRCLib's /api/get treats track_name/artist_name/album_name/duration as an
 // exact signature match with no fallback, and we don't reliably know the
 // album title, so passing a possibly-imprecise duration risks turning a
@@ -152,7 +152,7 @@ async function raceSources(query, duration, signal) {
 }
 
 // Some sources (KuGou in particular) stitch production credits into the LRC
-// as regular timed lines rather than metadata tags — filter those out too.
+// as regular timed lines rather than metadata tags; filter those out too.
 // Chinese tags are included since KuGou stitches them in even on non-Chinese
 // (e.g. Korean) tracks.
 const CREDIT_LINE_RE = new RegExp(
@@ -241,7 +241,7 @@ function wordOverlapMatch(a, b) {
 }
 
 function isSelfReferenceLine(text, title, artist) {
-  const parts = text.trim().split(/\s*[-–—]\s*/);
+  const parts = text.trim().split(/\s*[-\u2013\u2014]\s*/);
   if (parts.length !== 2) return false;
   const [a, b] = parts;
   return (wordOverlapMatch(a, title) && wordOverlapMatch(b, artist)) ||
@@ -264,7 +264,7 @@ function lookupQuery(title, byline) {
   const cleanTitle = title.replace(BRACKETED_RE, m => isJunkOnly(m) ? '' : m).trim();
   if (!isUploadByline(byline)) return { title: cleanTitle, artist: bylineArtist, swappable: false };
 
-  const parts = cleanTitle.split(/\s+[-–—|]\s+/).filter(p => p.trim() && !isJunkOnly(p));
+  const parts = cleanTitle.split(/\s+[-\u2013\u2014|]\s+/).filter(p => p.trim() && !isJunkOnly(p));
   if (parts.length !== 2) return { title: parts.join(' - ') || cleanTitle, artist: bylineArtist, swappable: false };
   const [first, second] = parts.map(p => p.replace(BRACKETED_RE, '').trim());
   if (wordOverlapMatch(second, bylineArtist)) return { title: first, artist: second, swappable: false };
@@ -273,20 +273,20 @@ function lookupQuery(title, byline) {
 }
 
 // KuGou's "instrumental, no lyrics" placeholder (see worker.js's identical
-// NO_LYRICS_RE / isRealLyrics — the worker rejects it at the source so it
+// NO_LYRICS_RE / isRealLyrics: the worker rejects it at the source so it
 // can't falsely "win" the source race and block a real source; this is a
 // client-side backstop in case it ever slips through some other path).
 const NO_LYRICS_RE = /纯音乐[，,]?\s*请欣赏/;
 
 // Shared first-pass cleanup for any source's per-line text, regardless of
-// whether it came from LRC (sync.lines) or KRC (sync.words) — both formats
+// whether it came from LRC (sync.lines) or KRC (sync.words); both formats
 // can carry the same credit tags and self-declared "Title - Artist" lines.
 function isJunkLine(text, title, artist) {
   return CREDIT_LINE_RE.test(text) || NO_LYRICS_RE.test(text) || isSelfReferenceLine(text, title, artist);
 }
 
 // YTM's own Lyrics shelf (LyricFind, plain text, no credits/self-declared
-// names) is a clean reference — reading it lets us drop synced-source lines
+// names) is a clean reference. Reading it lets us drop synced-source lines
 // the regex/self-reference checks above don't catch, without ever altering
 // wording ourselves.
 function getReferenceLines(shelf) {
@@ -320,13 +320,13 @@ function entryText(entry) {
 }
 
 // Finds where real lyric content starts/ends by locating the first and last
-// entries that match a reference line, and trims to that range — credit
+// entries that match a reference line, and trims to that range. Credit
 // lines and self-declared names live before/after the real content, not
 // scattered through the middle, so this only needs to find the boundary
 // rather than judging every single line (which risks false-dropping a
 // legitimate line that's just phrased/broken differently than the source).
 // `score` is the match density inside that range: if it's low, the boundary
-// itself is unreliable — likely the wrong song's lyrics entirely.
+// itself is unreliable, likely the wrong song's lyrics entirely.
 function matchReferenceRange(entries, referenceLines) {
   const rows = entries.map(entry => {
     const text = entryText(entry).trim();
@@ -350,7 +350,7 @@ function matchReferenceRange(entries, referenceLines) {
 }
 
 // Side-by-side view of every candidate line against whichever reference
-// line it matched (or didn't), plus timestamps — lets you eyeball whether a
+// line it matched (or didn't), plus timestamps. Lets you eyeball whether a
 // miss is a real mismatch or just a phrasing/line-break difference, and
 // whether credit lines cluster at suspiciously early/late timestamps.
 function logMatchDetail(entries, rows, referenceLines, start, end, score, confident) {
@@ -360,7 +360,7 @@ function logMatchDetail(entries, rows, referenceLines, start, end, score, confid
     '#': i,
     time: typeof entry.time === 'number' ? entry.time.toFixed(1) : '',
     inRange: i >= start && i <= end ? '✓' : '',
-    matched: rows[i].matched === null ? '—' : (rows[i].matched ? '✓' : '✗'),
+    matched: rows[i].matched === null ? '-' : (rows[i].matched ? '✓' : '✗'),
     text: entryText(entry),
     matchedRef: rows[i].matchedRef || '',
   })));
@@ -401,7 +401,7 @@ function ensureWordsLoaded() {
     // credit-line/self-reference filtering applied here instead.
     let filtered = words ? stripCreditRuns(words.filter(entry => !isJunkLine(entryText(entry), queryTitle, queryArtist))) : null;
     if (filtered && filtered.length && !isDurationPlausible(filtered, getDuration())) {
-      console.debug('[ytsl] word-timed lyrics duration mismatch — discarding');
+      console.debug('[ytsl] word-timed lyrics duration mismatch, discarding');
       filtered = null;
     }
     sync.words = filtered;
@@ -444,14 +444,14 @@ const getDuration = () => {
 const seekPlayer = seconds => document.dispatchEvent(new CustomEvent('ytsl:seek', { detail: seconds }));
 
 // A short alternate version (radio edit, demo, clean edit) can share nearly
-// identical wording with the real track — passing the text-based reference
-// check fine — while its timestamps are compressed into a much shorter
+// identical wording with the real track (passing the text-based reference
+// check fine) while its timestamps are compressed into a much shorter
 // runtime. That makes playback blow past the last fetched line
 // early, pinning the highlight to the last line for the rest of the song.
 // Reject that here rather than relying on wording alone to catch it.
 // KuGou candidates already get duration-checked at search time (worker.js),
 // but that only picks the closest match, not a guaranteed exact one, and
-// LRCLib gets no duration verification at all (see fetchLRCLib) — so this
+// LRCLib gets no duration verification at all (see fetchLRCLib), so this
 // applies uniformly regardless of source.
 function isDurationPlausible(entries, videoDuration) {
   if (!videoDuration || !entries.length) return true;
@@ -506,7 +506,7 @@ function isLyricsTabActive() {
          lyricsTab.getAttribute('aria-selected') === 'true';
 }
 
-// ytmusic-description-shelf-renderer isn't unique to the Lyrics tab — YTM
+// ytmusic-description-shelf-renderer isn't unique to the Lyrics tab: YTM
 // reuses it for e.g. an artist page's "About" shelf. During SPA navigation
 // the player page can lag the DOM swap, so isPlayerPageOpen() alone isn't
 // enough to stop SEL.shelf from matching that unrelated shelf. A "Lyrics"
@@ -542,7 +542,7 @@ function _mountWrap(wrap) {
 }
 
 // Only step in once synced lyrics are ready, or once a lookup has settled
-// with nothing usable — otherwise leave YTM's own shelf/spinner showing.
+// with nothing usable; otherwise leave YTM's own shelf/spinner showing.
 function renderCurrentState() {
   if (!modes.sync) return;
   if (sync.hasSynced && sync.lines.length) {
@@ -657,7 +657,7 @@ function inject() {
   } else if (sync.plain) {
     const note = document.createElement('div');
     note.className   = 'ytsl-status';
-    note.textContent = 'No timestamped lyrics — showing static';
+    note.textContent = 'No timestamped lyrics, showing static';
     wrap.appendChild(note);
     sync.plain.split('\n').forEach(line => {
       const d = document.createElement('div');
@@ -818,7 +818,7 @@ async function onSongChange() {
     if (synced) {
       sync.lines = parseLRC(synced, query.title, query.artist);
       if (sync.lines.length && !isDurationPlausible(sync.lines, getDuration())) {
-        console.debug('[ytsl] synced lyrics duration mismatch — discarding');
+        console.debug('[ytsl] synced lyrics duration mismatch, discarding');
         sync.lines = [];
       }
       sync.hasSynced = sync.lines.length > 0;
@@ -838,7 +838,7 @@ let lyricsTabDebounce = null;
 function watchForShelf() {
   new MutationObserver(() => {
     // watchTitle()'s observer is bound to one specific title DOM node
-    // captured at boot — if YTM ever replaces that node instead of mutating
+    // captured at boot. If YTM ever replaces that node instead of mutating
     // its text in place (e.g. during queue auto-advance), that observer
     // goes silently dead and onSongChange() stops firing. This body-wide
     // observer doesn't depend on node identity, so re-checking here on
@@ -893,12 +893,12 @@ function boot() {
   }
 
   // Belt-and-suspenders against MutationObserver misses during SPA
-  // transitions — auto-advance/next-click song changes have been observed
+  // transitions: auto-advance/next-click song changes have been observed
   // to leave stale lyrics up indefinitely (until a full page reload) even
   // with the body-wide observer catch-all in watchForShelf(), meaning
   // whatever DOM mutation actually signals "song changed" here isn't
   // reliably one either observer catches. Polling doesn't need to know
-  // which mutation that is — onSongChange() already no-ops immediately
+  // which mutation that is: onSongChange() already no-ops immediately
   // when title/artist haven't changed, so this is cheap insurance.
   setInterval(onSongChange, 1000);
 }
