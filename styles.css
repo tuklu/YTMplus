@@ -62,3 +62,11 @@ ul.style-scope.ytmusic-carousel {
   padding: 2px 0 14px;
   font-style: italic;
 }
+
+.ytsl-credits {
+  font-size: 12px;
+  line-height: 1.5;
+  padding-top: 28px;
+  color: rgba(255, 255, 255, 0.28);
+  user-select: text;
+}

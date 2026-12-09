@@ -1,12 +1,13 @@
 'use strict';
 
+// Scoped to the player page's tab panel: pages visited earlier (Home, artist
+// pages) stay in the DOM and contain the same renderers, ahead of it in order.
 const SEL = {
   title:    '.title.style-scope.ytmusic-player-bar',
   byline:   '.byline.style-scope.ytmusic-player-bar',
-  shelf:    'ytmusic-description-shelf-renderer',
-  video:    'video',
+  shelf:    '#tab-renderer ytmusic-description-shelf-renderer',
   tabs:     'tp-yt-paper-tab',
-  tabContents: 'ytmusic-section-list-renderer #contents',
+  tabContents: '#tab-renderer ytmusic-section-list-renderer #contents',
 };
 
 const CONTAINER_ID = 'ytsl-container';
@@ -49,7 +50,12 @@ function withTimeout(signal) {
   return AbortSignal.any([signal, AbortSignal.timeout(SOURCE_TIMEOUT_MS)]);
 }
 
-async function fetchLRCLib(title, artist, signal) {
+// duration is accepted for call-site parity with fetchKuGou but unused —
+// LRCLib's /api/get treats track_name/artist_name/album_name/duration as an
+// exact signature match with no fallback, and we don't reliably know the
+// album title, so passing a possibly-imprecise duration risks turning a
+// working fuzzy match into a 404 instead of improving it.
+async function fetchLRCLib(title, artist, duration, signal) {
   return withRetry(async () => {
     const q = new URLSearchParams({ track_name: title, artist_name: artist });
     const r = await fetch(`https://lrclib.net/api/get?${q}`, { signal: withTimeout(signal) });
@@ -61,12 +67,24 @@ async function fetchLRCLib(title, artist, signal) {
 
 const PROXY_BASE = 'https://ytm-lyrics-proxy.jisnukalita.workers.dev';
 
+// LRCLib matches title and artist fields exactly, so an upload whose
+// "A - B" order was guessed wrong needs the other order tried too.
+async function lookupLRCLib(title, artist, duration, signal, query) {
+  const result = await fetchLRCLib(title, artist, duration, signal);
+  if (result.synced || result.plain || !query.swappable) return result;
+  return fetchLRCLib(artist, title, duration, signal);
+}
+
 // KuGou's API blocks requests made directly from a browser tab (TLS/header
 // fingerprinting), so this goes through our own Cloudflare Worker, which
 // makes the same lookup server-side where that fingerprinting doesn't apply.
-async function fetchKuGou(title, artist, signal) {
+// duration (seconds) lets the worker pick the closest-duration candidate
+// among KuGou's search results instead of blindly taking the first one.
+async function fetchKuGou(title, artist, duration, signal) {
   return withRetry(async () => {
-    const q = new URLSearchParams({ title, artist });
+    const params = { title, artist };
+    if (duration) params.duration = String(duration);
+    const q = new URLSearchParams(params);
     const r = await fetch(`${PROXY_BASE}/lyrics?${q}`, { signal: withTimeout(signal) });
     if (!r.ok) return { synced: null, plain: null };
     const d = await r.json();
@@ -76,9 +94,11 @@ async function fetchKuGou(title, artist, signal) {
 
 // Word-level ("follow along") timing only exists via KuGou's KRC format,
 // so this is fetched separately and only when that mode is actually on.
-async function fetchWords(title, artist, signal) {
+async function fetchWords(title, artist, duration, signal) {
   try {
-    const q = new URLSearchParams({ title, artist });
+    const params = { title, artist };
+    if (duration) params.duration = String(duration);
+    const q = new URLSearchParams(params);
     const r = await withRetry(() => fetch(`${PROXY_BASE}/words?${q}`, { signal: withTimeout(signal) }));
     if (!r.ok) return null;
     const d = await r.json();
@@ -92,19 +112,19 @@ async function fetchWords(title, artist, signal) {
 // Runs every source at once; the first one back with synced lyrics wins and
 // the rest get cancelled. Falls back to whichever plain text arrives if none
 // of them have a synced match.
-async function raceSources(title, artist, signal) {
+async function raceSources(query, duration, signal) {
   const raceCtrl = new AbortController();
   const linked = AbortSignal.any([signal, raceCtrl.signal]);
-  const sources = [['lrclib', fetchLRCLib], ['kugou', fetchKuGou]];
+  const sources = [['lrclib', lookupLRCLib], ['kugou', fetchKuGou]];
   const start = performance.now();
 
   return new Promise(resolve => {
-    let bestPlain = null;
+    let bestPlain = null, bestPlainSource = '';
     let remaining = sources.length;
     let settled = false;
 
     sources.forEach(([name, source]) => {
-      source(title, artist, linked)
+      source(query.title, query.artist, duration, linked, query)
         .catch(e => {
           if (e.name !== 'AbortError') console.warn(`[ytsl] ${name} failed:`, e);
           return { synced: null, plain: null };
@@ -118,13 +138,13 @@ async function raceSources(title, artist, signal) {
             settled = true;
             raceCtrl.abort();
             console.debug(`[ytsl] winner: ${name}`);
-            resolve(result);
+            resolve({ ...result, source: name });
             return;
           }
-          if (!bestPlain && result.plain) bestPlain = result.plain;
+          if (!bestPlain && result.plain) { bestPlain = result.plain; bestPlainSource = name; }
           if (remaining === 0) {
             settled = true;
-            resolve({ synced: null, plain: bestPlain });
+            resolve({ synced: null, plain: bestPlain, source: bestPlainSource });
           }
         });
     });
@@ -157,7 +177,7 @@ function decodeHtmlEntities(text) {
   });
 }
 
-function parseLRC(lrc) {
+function parseLRC(lrc, title, artist) {
   const metaRe = /^\[(?:ar|ti|al|by|offset|length|re|ve):/i;
   const timeRe = /\[(\d{2}):(\d{2}[.,]\d{2,3})\]/g;
   const out = [];
@@ -170,18 +190,48 @@ function parseLRC(lrc) {
     while ((m = timeRe.exec(line)) !== null)
       times.push(parseInt(m[1]) * 60 + parseFloat(m[2].replace(',', '.')));
     if (!times.length) continue;
-    const text = decodeHtmlEntities(line.replace(/\[[\d:.,]+\]/g, '').trim());
-    if (CREDIT_LINE_RE.test(text)) continue;
+    // LRCLib uploads of group songs often prefix lines with "{Member}" tags.
+    const text = decodeHtmlEntities(line.replace(/\[[\d:.,]+\]/g, '').trim()).replace(/^\{[^}]*\}\s*/, '');
+    if (isJunkLine(text, title, artist)) continue;
     for (const t of times) out.push({ time: t, text });
   }
-  return out.sort((a, b) => a.time - b.time);
+  return stripCreditRuns(out.sort((a, b) => a.time - b.time));
+}
+
+// KuGou wraps the lyrics in a block of "Label：value" credit lines with
+// open-ended labels ("Engineered for Mix", "Sessions", "Original Publisher"),
+// so they're matched by shape instead of keyword. The block can also hold a
+// stray non-credit line (a "Title - Artist" header), so its edge is the last
+// credit before the first run of LYRIC_RUN real lyric lines rather than the
+// first non-credit line. A mid-song lyric containing a colon is left alone.
+const CREDIT_SHAPE_RE = /^[^:：]{1,40}[:：]/;
+const LYRIC_RUN = 3;
+
+function stripCreditRuns(entries) {
+  const isCredit = i => CREDIT_SHAPE_RE.test(entryText(entries[i]).trim());
+  const content = entries.map((_, i) => i).filter(i => entryText(entries[i]).trim());
+  const isLyricRunAt = k => k + LYRIC_RUN <= content.length &&
+    content.slice(k, k + LYRIC_RUN).every(i => !isCredit(i));
+
+  const firstRun = content.findIndex((_, k) => isLyricRunAt(k));
+  if (firstRun < 0) return entries;
+  const lastRun = content.findLastIndex((_, k) => isLyricRunAt(k));
+  const lyricsStart = content[firstRun];
+  const lyricsEnd = content[lastRun + LYRIC_RUN - 1];
+
+  const headEnd = content.filter(i => i < lyricsStart && isCredit(i)).at(-1) ?? -1;
+  const tailStart = content.find(i => i > lyricsEnd && isCredit(i)) ?? Infinity;
+  const isBlank = i => !entryText(entries[i]).trim();
+  return entries.filter((_, i) => isBlank(i) || (i > headEnd && i < tailStart));
 }
 
 // A source's credit metadata for the artist doesn't always match YTM's
 // byline exactly (e.g. "Sasha Sloan" vs "Sasha Alex Sloan"), so this checks
-// word overlap rather than requiring an exact string match.
+// word overlap rather than requiring an exact string match. Splitting on any
+// punctuation also lines up "HUNTR/X/EJAE" with "HUNTR/X, EJAE" and
+// "宋雨琦 (YUQI)" with "YUQI".
 function wordOverlapMatch(a, b) {
-  const words = s => new Set(s.toLowerCase().split(/\s+/).filter(Boolean));
+  const words = s => new Set(s.toLowerCase().split(/[^\p{L}\p{N}'’]+/u).filter(Boolean));
   const wa = words(a), wb = words(b);
   const [small, big] = wa.size <= wb.size ? [wa, wb] : [wb, wa];
   if (!small.size) return false;
@@ -196,6 +246,43 @@ function isSelfReferenceLine(text, title, artist) {
   const [a, b] = parts;
   return (wordOverlapMatch(a, title) && wordOverlapMatch(b, artist)) ||
          (wordOverlapMatch(a, artist) && wordOverlapMatch(b, title));
+}
+
+// Uploaded videos (lyric videos, fan subs) put the uploader's channel in the
+// byline where a song has its artist, and pack artist, title and decoration
+// into the title: "CUPID - FIFTY-FIFTY (twin.ver) - Lyrics+Vietsub".
+const VIDEO_JUNK_RE = /\b(?:lyrics?|vietsub|engsub|sub(?:s|bed|titles?)?|color\s*coded|m\/?v|official|music\s+video|video|audio|visuali[sz]er|han|rom|eng|karaoke)\b|가사|歌词/gi;
+const BRACKETED_RE = /\s*[([【][^)\]】]*[)\]】]/g;
+const isJunkOnly = s => !s.replace(VIDEO_JUNK_RE, '').replace(/[^\p{L}\p{N}]/gu, '');
+const isUploadByline = byline => /\bviews?\b/i.test(byline);
+
+// Returns what to search the sources with. For uploads whose halves can't be
+// told apart by the channel name, "Artist - Title" is assumed and swappable
+// marks that the reverse order is worth a second try.
+function lookupQuery(title, byline) {
+  const bylineArtist = byline.split('•')[0].trim();
+  const cleanTitle = title.replace(BRACKETED_RE, m => isJunkOnly(m) ? '' : m).trim();
+  if (!isUploadByline(byline)) return { title: cleanTitle, artist: bylineArtist, swappable: false };
+
+  const parts = cleanTitle.split(/\s+[-–—|]\s+/).filter(p => p.trim() && !isJunkOnly(p));
+  if (parts.length !== 2) return { title: parts.join(' - ') || cleanTitle, artist: bylineArtist, swappable: false };
+  const [first, second] = parts.map(p => p.replace(BRACKETED_RE, '').trim());
+  if (wordOverlapMatch(second, bylineArtist)) return { title: first, artist: second, swappable: false };
+  if (wordOverlapMatch(first, bylineArtist)) return { title: second, artist: first, swappable: false };
+  return { title: second, artist: first, swappable: true };
+}
+
+// KuGou's "instrumental, no lyrics" placeholder (see worker.js's identical
+// NO_LYRICS_RE / isRealLyrics — the worker rejects it at the source so it
+// can't falsely "win" the source race and block a real source; this is a
+// client-side backstop in case it ever slips through some other path).
+const NO_LYRICS_RE = /纯音乐[，,]?\s*请欣赏/;
+
+// Shared first-pass cleanup for any source's per-line text, regardless of
+// whether it came from LRC (sync.lines) or KRC (sync.words) — both formats
+// can carry the same credit tags and self-declared "Title - Artist" lines.
+function isJunkLine(text, title, artist) {
+  return CREDIT_LINE_RE.test(text) || NO_LYRICS_RE.test(text) || isSelfReferenceLine(text, title, artist);
 }
 
 // YTM's own Lyrics shelf (LyricFind, plain text, no credits/self-declared
@@ -213,33 +300,111 @@ function getReferenceLines(shelf) {
   return lines.length ? lines : null;
 }
 
-function entryText(entry) {
-  return entry.text ?? entry.words.map(w => w.text).join(' ');
+// Share of letters outside the Latin script (Hangul, Kana, Han, Cyrillic...).
+function nonLatinRatio(text) {
+  const letters = text.match(/\p{L}/gu) || [];
+  if (!letters.length) return 0;
+  return letters.filter(c => !/\p{Script=Latin}/u.test(c)).length / letters.length;
 }
 
-function filterAgainstReference(entries, referenceLines) {
-  return entries.filter(entry => {
+// A romanized upload of a Korean/Japanese song shares almost no words with
+// YTM's native-script lyrics, which would otherwise read as "wrong song".
+function isScriptMismatch(entries, referenceLines) {
+  return nonLatinRatio(referenceLines.join(' ')) > 0.3 &&
+         nonLatinRatio(entries.map(entryText).join(' ')) < 0.05;
+}
+
+function entryText(entry) {
+  // KRC word tokens carry their own spacing; CJK syllables have none between them.
+  return entry.text ?? entry.words.map(w => w.text).join('');
+}
+
+// Finds where real lyric content starts/ends by locating the first and last
+// entries that match a reference line, and trims to that range — credit
+// lines and self-declared names live before/after the real content, not
+// scattered through the middle, so this only needs to find the boundary
+// rather than judging every single line (which risks false-dropping a
+// legitimate line that's just phrased/broken differently than the source).
+// `score` is the match density inside that range: if it's low, the boundary
+// itself is unreliable — likely the wrong song's lyrics entirely.
+function matchReferenceRange(entries, referenceLines) {
+  const rows = entries.map(entry => {
     const text = entryText(entry).trim();
-    if (!text) return true;
-    return referenceLines.some(ref => wordOverlapMatch(text, ref));
+    if (!text) return { matched: null, matchedRef: null };
+    const ref = referenceLines.find(r => wordOverlapMatch(text, r));
+    return { matched: !!ref, matchedRef: ref || null };
   });
+
+  const hitIdx = [];
+  rows.forEach((r, i) => { if (r.matched) hitIdx.push(i); });
+  const start = hitIdx.length ? hitIdx[0] : -1;
+  const end = hitIdx.length ? hitIdx[hitIdx.length - 1] : -1;
+  const scored = start >= 0 ? rows.slice(start, end + 1).filter(r => r.matched !== null) : [];
+  const score = scored.length ? scored.filter(r => r.matched).length / scored.length : 0;
+  const confident = start >= 0 && score >= 0.8;
+
+  logMatchDetail(entries, rows, referenceLines, start, end, score, confident);
+
+  if (start < 0) return { entries, confident: false, score: 0 };
+  return { entries: entries.slice(start, end + 1), confident, score };
+}
+
+// Side-by-side view of every candidate line against whichever reference
+// line it matched (or didn't), plus timestamps — lets you eyeball whether a
+// miss is a real mismatch or just a phrasing/line-break difference, and
+// whether credit lines cluster at suspiciously early/late timestamps.
+function logMatchDetail(entries, rows, referenceLines, start, end, score, confident) {
+  console.debug(`[ytsl] reference match: range ${start}-${end} of ${entries.length}, score ${(score * 100).toFixed(0)}%, confident=${confident}`);
+  console.groupCollapsed('[ytsl] reference match detail');
+  console.table(entries.map((entry, i) => ({
+    '#': i,
+    time: typeof entry.time === 'number' ? entry.time.toFixed(1) : '',
+    inRange: i >= start && i <= end ? '✓' : '',
+    matched: rows[i].matched === null ? '—' : (rows[i].matched ? '✓' : '✗'),
+    text: entryText(entry),
+    matchedRef: rows[i].matchedRef || '',
+  })));
+  console.debug('[ytsl] YTM reference lines:', referenceLines);
+  console.groupEnd();
 }
 
 const sync = {
   title: '', artist: '',
-  lines: [], hasSynced: false, plain: '',
+  query: { title: '', artist: '', swappable: false },
+  lines: [], hasSynced: false, plain: '', source: '', verifiedBy: '',
   words: null, wordsFor: '',
-  currentIdx: -1, injectedFor: '', injectedMode: '', refFilteredFor: '',
+  currentIdx: -1, hasScrolled: false, injectedFor: '', injectedMode: '',
+  refFilteredFor: '', refCheckStartedAt: 0, refScoredText: '', staleRefText: '',
   fetchCtrl: null, pending: false,
 };
 
+// How long to give YTM's own native shelf to catch up to a song change
+// before trusting a low reference-match score as a real mismatch rather
+// than the reference itself just being stale from the previous song.
+const REF_CHECK_GRACE_MS = 4000;
+
+// Below this, the source matched a different song. In between it's the right
+// song with different line breaks, translations or ad-libs than LyricFind:
+// keep it untrimmed rather than throwing away working synced lyrics.
+const WRONG_SONG_SCORE = 0.3;
+
+const currentReferenceText = () => (getReferenceLines(document.querySelector(SEL.shelf)) || []).join('\n');
+
 function ensureWordsLoaded() {
   if (!modes.followAlong || !sync.title || sync.wordsFor === sync.title) return;
-  const title = sync.title, artist = sync.artist;
+  const title = sync.title;
   sync.wordsFor = title;
-  fetchWords(title, artist, sync.fetchCtrl?.signal ?? new AbortController().signal).then(words => {
+  const { title: queryTitle, artist: queryArtist } = sync.query;
+  fetchWords(queryTitle, queryArtist, getDuration(), sync.fetchCtrl?.signal ?? new AbortController().signal).then(words => {
     if (sync.title !== title) return;
-    sync.words = words;
+    // KRC data never goes through parseLRC's cleanup, so it needs the same
+    // credit-line/self-reference filtering applied here instead.
+    let filtered = words ? stripCreditRuns(words.filter(entry => !isJunkLine(entryText(entry), queryTitle, queryArtist))) : null;
+    if (filtered && filtered.length && !isDurationPlausible(filtered, getDuration())) {
+      console.debug('[ytsl] word-timed lyrics duration mismatch — discarding');
+      filtered = null;
+    }
+    sync.words = filtered;
     renderCurrentState();
   });
 }
@@ -251,7 +416,48 @@ function activeLineSource() {
 }
 
 const getTitle  = () => document.querySelector(SEL.title)?.textContent?.trim() ?? '';
-const getArtist = () => (document.querySelector(SEL.byline)?.textContent?.trim() ?? '').split('•')[0].trim();
+const getByline = () => document.querySelector(SEL.byline)?.textContent?.trim() ?? '';
+const getArtist = () => getByline().split('•')[0].trim();
+
+// YTM plays a queue through one MSE timeline: after an auto-advance
+// <video>.currentTime keeps counting from the previous song, .duration can
+// report the next song early, and setting currentTime seeks into the previous
+// song's buffered audio. page-bridge.js runs in the page's own world and
+// relays YTM's per-song player API; DOM events dispatch synchronously across
+// worlds, so each query is answered before dispatchEvent returns.
+function queryPlayer() {
+  document.dispatchEvent(new CustomEvent('ytsl:query'));
+  const { ytslTime, ytslDuration } = document.documentElement.dataset;
+  return { time: parseFloat(ytslTime), duration: parseFloat(ytslDuration) };
+}
+
+const getPlayerTime = () => {
+  const { time } = queryPlayer();
+  return Number.isFinite(time) ? time : null;
+};
+
+const getDuration = () => {
+  const { duration } = queryPlayer();
+  return Number.isFinite(duration) && duration > 0 ? Math.round(duration) : null;
+};
+
+const seekPlayer = seconds => document.dispatchEvent(new CustomEvent('ytsl:seek', { detail: seconds }));
+
+// A short alternate version (radio edit, demo, clean edit) can share nearly
+// identical wording with the real track — passing the text-based reference
+// check fine — while its timestamps are compressed into a much shorter
+// runtime. That makes playback blow past the last fetched line
+// early, pinning the highlight to the last line for the rest of the song.
+// Reject that here rather than relying on wording alone to catch it.
+// KuGou candidates already get duration-checked at search time (worker.js),
+// but that only picks the closest match, not a guaranteed exact one, and
+// LRCLib gets no duration verification at all (see fetchLRCLib) — so this
+// applies uniformly regardless of source.
+function isDurationPlausible(entries, videoDuration) {
+  if (!videoDuration || !entries.length) return true;
+  const lastTime = entries[entries.length - 1].time;
+  return lastTime >= videoDuration * 0.6;
+}
 
 function removeInjected() {
   document.getElementById(CONTAINER_ID)?.remove();
@@ -269,11 +475,27 @@ function removeInjected() {
   sync.currentIdx   = -1;
 }
 
-// YTM is an SPA that doesn't always fully tear down the watch page's DOM
-// when navigating elsewhere (e.g. to an artist page while a song keeps
-// playing in the mini-player), so "Lyrics tab selected" state can go stale
-// and still read as active. The URL is a reliable signal that doesn't.
-const isOnWatchPage = () => location.pathname === '/watch';
+// The player page stays in the DOM while collapsed, so "Lyrics tab selected"
+// can read as active with the page hidden. The URL isn't a reliable signal
+// either: expanding the player mutates the DOM before the URL becomes /watch,
+// and playing from search can open it while the URL still says /search.
+// The layout's own state attribute changes exactly when the page opens.
+const PLAYER_OPEN_STATES = new Set(['PLAYER_PAGE_OPEN', 'FULLSCREEN']);
+const playerLayout = () => document.querySelector('ytmusic-app-layout');
+
+function isPlayerPageOpen() {
+  const state = playerLayout()?.getAttribute('player-ui-state');
+  return state ? PLAYER_OPEN_STATES.has(state) : location.pathname === '/watch';
+}
+
+function watchPlayerState() {
+  const layout = playerLayout();
+  if (!layout) return;
+  new MutationObserver(() => {
+    if (isPlayerPageOpen()) renderCurrentState();
+    else removeInjected();
+  }).observe(layout, { attributes: true, attributeFilter: ['player-ui-state'] });
+}
 
 function isLyricsTabActive() {
   const tabs = [...document.querySelectorAll(SEL.tabs)];
@@ -286,7 +508,7 @@ function isLyricsTabActive() {
 
 // ytmusic-description-shelf-renderer isn't unique to the Lyrics tab — YTM
 // reuses it for e.g. an artist page's "About" shelf. During SPA navigation
-// location.pathname can lag the DOM swap, so isOnWatchPage() alone isn't
+// the player page can lag the DOM swap, so isPlayerPageOpen() alone isn't
 // enough to stop SEL.shelf from matching that unrelated shelf. A "Lyrics"
 // tab existing at all (regardless of selected state) is a much harder
 // signal: browse/artist pages never render this tab strip.
@@ -334,27 +556,77 @@ function renderCurrentState() {
 
 function inject() {
   if (!modes.sync) return;
-  if (!isOnWatchPage()) return;
+  if (!isPlayerPageOpen()) return;
   if (!lyricsTabExists()) return;
   const shelf = document.querySelector(SEL.shelf);
   if (!shelf && !isLyricsTabActive()) return;
 
   let justFiltered = false;
-  if (sync.refFilteredFor !== sync.title) {
-    const refLines = getReferenceLines(shelf);
-    if (refLines && refLines.length >= 2) {
-      sync.lines = filterAgainstReference(sync.lines, refLines);
-      if (sync.words) sync.words = filterAgainstReference(sync.words, refLines);
+  const refLines = sync.refFilteredFor !== sync.title ? getReferenceLines(shelf) : null;
+  const refText = refLines ? refLines.join('\n') : '';
+  // YTM's shelf keeps the previous song's lyrics until its own fetch lands
+  // (or forever, if it has none for this song); scoring against that is
+  // meaningless and used to discard correct lyrics at 0%.
+  const refIsFresh = refText !== sync.staleRefText;
+  if (refLines && refIsFresh && refLines.length >= 2 && sync.hasSynced && sync.lines.length) {
+    if (!sync.refCheckStartedAt) {
+      sync.refCheckStartedAt = performance.now();
+      // The shelf observer only reruns this on DOM changes, which can be
+      // minutes apart on a quiet page; without this the verdict on a wrong
+      // song waited for the user's next click and looked caused by it.
+      const title = sync.title;
+      setTimeout(() => { if (sync.title === title) renderCurrentState(); }, REF_CHECK_GRACE_MS + 100);
+    }
+    const graceExpired = performance.now() - sync.refCheckStartedAt > REF_CHECK_GRACE_MS;
+    if (isScriptMismatch(sync.lines, refLines)) {
+      console.debug('[ytsl] synced lyrics are romanized, looking for a native-script version');
       sync.refFilteredFor = sync.title;
-      justFiltered = true;
+      replaceWithNativeScript(sync.title, sync.artist);
+    // The shelf observer calls this on every DOM mutation while the check is
+    // pending, so only rescore when the shelf changed or the grace ran out.
+    } else if (refText !== sync.refScoredText || graceExpired) {
+      sync.refScoredText = refText;
+      const linesResult = matchReferenceRange(sync.lines, refLines);
+      if (linesResult.confident) {
+        sync.lines = linesResult.entries;
+        sync.verifiedBy = referenceAttribution(shelf);
+        if (sync.words && sync.words.length) {
+          const wordsResult = matchReferenceRange(sync.words, refLines);
+          sync.words = wordsResult.confident ? wordsResult.entries : null;
+        }
+        sync.refFilteredFor = sync.title;
+        justFiltered = true;
+      } else if (graceExpired) {
+        sync.refFilteredFor = sync.title;
+        if (linesResult.score < WRONG_SONG_SCORE) {
+          console.debug(`[ytsl] reference match score ${Math.round(linesResult.score * 100)}% after grace period, discarding`);
+          sync.lines = [];
+          sync.hasSynced = false;
+          sync.words = null;
+          sync.plain = '';
+          justFiltered = true;
+        }
+      }
     }
   }
 
   const hasLines = sync.hasSynced && sync.lines.length;
+  if (!hasLines && shelf) {
+    // Reached only via the discard-after-low-confidence path above (every
+    // other call site into inject() already requires hasLines to be true).
+    // A native shelf exists to defer to, so leave it as the source of
+    // truth instead of covering it with our own "no lyrics found" message.
+    removeInjected();
+    return;
+  }
+
   const source = hasLines ? activeLineSource() : null;
-  const mode = source === sync.words ? 'words' : 'lines';
+  // The mode also covers placeholder states so synced lines arriving later
+  // replace a "no lyrics" or static view mounted for the same title.
+  const mode = !hasLines ? (sync.plain ? 'plain' : 'empty') : (source === sync.words ? 'words' : 'lines');
   if (!justFiltered && sync.injectedFor === sync.title && sync.injectedMode === mode && document.getElementById(CONTAINER_ID)) return;
 
+  const firstMountForSong = sync.injectedFor !== sync.title;
   removeInjected();
 
   const wrap = document.createElement('div');
@@ -379,10 +651,7 @@ function inject() {
         d.textContent = text || '♪';
         if (!text) d.classList.add('ytsl-instrumental');
       }
-      d.addEventListener('click', () => {
-        const v = document.querySelector(SEL.video);
-        if (v) v.currentTime = line.time;
-      });
+      d.addEventListener('click', () => seekPlayer(line.time));
       wrap.appendChild(d);
     });
   } else if (sync.plain) {
@@ -403,11 +672,71 @@ function inject() {
     wrap.appendChild(d);
   }
 
+  const credits = creditsText(mode);
+  if (credits) {
+    const d = document.createElement('div');
+    d.className   = 'ytsl-credits';
+    d.textContent = credits;
+    wrap.appendChild(d);
+  }
+
   if (!_mountWrap(wrap)) return;
+  // The lyrics pane keeps the previous song's scroll offset, which would show
+  // the new song's last lines until its first line activates and scrolls up.
+  if (firstMountForSong) scrollParentOf(wrap)?.scrollTo({ top: 0 });
   sync.injectedFor  = sync.title;
   sync.injectedMode = mode;
   sync.currentIdx   = -1;
+  sync.hasScrolled  = false;
   startHighlight();
+}
+
+function scrollParentOf(el) {
+  for (let e = el.parentElement; e; e = e.parentElement) {
+    const { overflowY } = getComputedStyle(e);
+    if (overflowY === 'auto' || overflowY === 'scroll') return e;
+  }
+  return null;
+}
+
+// LRCLib (the usual race winner) sometimes only has a romanized upload,
+// while KuGou carries the original script. Keeps the romanized lines if
+// KuGou has nothing better.
+async function replaceWithNativeScript(title, artist) {
+  if (sync.source === 'kugou') return;
+  const query = sync.query;
+  const { synced } = await fetchKuGou(query.title, query.artist, getDuration(), sync.fetchCtrl.signal)
+    .catch(() => ({ synced: null }));
+  if (!synced || sync.title !== title || sync.artist !== artist) return;
+  const lines = parseLRC(synced, query.title, query.artist);
+  const native = lines.length && nonLatinRatio(lines.map(entryText).join(' ')) >= 0.3;
+  if (!native || !isDurationPlausible(lines, getDuration())) return;
+  console.debug('[ytsl] switched to KuGou native-script lyrics');
+  sync.lines = lines;
+  sync.source = 'kugou';
+  sync.refFilteredFor = '';
+  sync.refCheckStartedAt = 0;
+  sync.refScoredText = '';
+  removeInjected();
+  renderCurrentState();
+}
+
+const SOURCE_NAMES = { lrclib: 'LRCLib', kugou: 'KuGou' };
+
+// YTM's shelf ends with its own provider credit, e.g. "Source: LyricFind".
+function referenceAttribution(shelf) {
+  const provider = shelf?.querySelector('.footer')?.textContent.replace(/^\s*Source:\s*/i, '').trim();
+  return provider ? `YouTube Music (${provider})` : 'YouTube Music';
+}
+
+function creditsText(mode) {
+  const parts = [];
+  const sourceName = SOURCE_NAMES[sync.source];
+  if (mode === 'words') parts.push('Word-synced lyrics: KuGou');
+  else if (mode === 'lines' && sourceName) parts.push(`Synced lyrics: ${sourceName}`);
+  else if (mode === 'plain' && sourceName) parts.push(`Lyrics: ${sourceName}`);
+  if (sync.verifiedBy && mode !== 'plain') parts.push(`Checked against ${sync.verifiedBy}`);
+  return parts.join(' · ');
 }
 
 let rafId = null;
@@ -423,11 +752,10 @@ function tick() {
   if (!wrap || !sync.hasSynced || !sync.lines.length) return;
   if (sync.injectedFor !== sync.title) return;
 
-  const video = document.querySelector(SEL.video);
-  if (!video) { rafId = requestAnimationFrame(tick); return; }
+  const t = getPlayerTime();
+  if (t === null) { rafId = requestAnimationFrame(tick); return; }
 
   const source = activeLineSource();
-  const t = video.currentTime;
   let lo = 0, hi = source.length - 1, idx = -1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;
@@ -443,7 +771,12 @@ function tick() {
       el.classList.toggle('ytsl-active', i === idx);
       el.classList.toggle('ytsl-future', i > idx);
     });
-    if (idx >= 0 && els[idx]) els[idx].scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (idx >= 0 && els[idx]) {
+      // Jump straight to the line on (re)mount; smooth-scrolling from the
+      // top there reads as the lyrics racing down the list.
+      els[idx].scrollIntoView({ behavior: sync.hasScrolled ? 'smooth' : 'instant', block: 'center' });
+      sync.hasScrolled = true;
+    }
   }
 
   if (sync.injectedMode === 'words' && idx >= 0) {
@@ -462,19 +795,32 @@ async function onSongChange() {
   sync.fetchCtrl?.abort();
   sync.fetchCtrl = new AbortController();
   sync.title = title; sync.artist = artist;
+  sync.query = lookupQuery(title, getByline());
   sync.lines = []; sync.plain = ''; sync.hasSynced = false;
+  sync.source = ''; sync.verifiedBy = '';
   sync.words = null;
   sync.refFilteredFor = '';
+  sync.refCheckStartedAt = 0;
+  sync.refScoredText = '';
+  sync.staleRefText = currentReferenceText();
   sync.pending = true;
   removeInjected();
 
   ensureWordsLoaded();
 
   try {
-    const { synced, plain } = await raceSources(title, artist, sync.fetchCtrl.signal);
+    const query = sync.query;
+    const { synced, plain, source } = await raceSources(query, getDuration(), sync.fetchCtrl.signal);
+    // raceSources resolves empty instead of rejecting when aborted, so a
+    // superseded call must stop here rather than clobber the newer song's state.
+    if (sync.title !== title || sync.artist !== artist) return;
+    sync.source = source;
     if (synced) {
-      sync.lines = parseLRC(synced);
-      if (sync.lines[0] && isSelfReferenceLine(sync.lines[0].text, title, artist)) sync.lines.shift();
+      sync.lines = parseLRC(synced, query.title, query.artist);
+      if (sync.lines.length && !isDurationPlausible(sync.lines, getDuration())) {
+        console.debug('[ytsl] synced lyrics duration mismatch — discarding');
+        sync.lines = [];
+      }
       sync.hasSynced = sync.lines.length > 0;
     }
     sync.plain = plain ? decodeHtmlEntities(plain) : '';
@@ -491,14 +837,22 @@ let lyricsTabDebounce = null;
 
 function watchForShelf() {
   new MutationObserver(() => {
-    // The song can keep playing in the mini-player after navigating away
-    // from the watch page — clean up anything left mounted on the wrong page.
-    if (sync.injectedFor && !isOnWatchPage()) {
+    // watchTitle()'s observer is bound to one specific title DOM node
+    // captured at boot — if YTM ever replaces that node instead of mutating
+    // its text in place (e.g. during queue auto-advance), that observer
+    // goes silently dead and onSongChange() stops firing. This body-wide
+    // observer doesn't depend on node identity, so re-checking here on
+    // every mutation catches song changes that observer misses.
+    onSongChange();
+
+    if (sync.injectedFor && !isPlayerPageOpen()) {
       removeInjected();
       return;
     }
     if (!modes.sync || !sync.title) return;
-    if (sync.injectedFor === sync.title) return;
+    // Keeps retrying until YTM's shelf has this song's lyrics to verify against.
+    const refCheckPending = sync.refFilteredFor !== sync.title;
+    if (sync.injectedFor === sync.title && !refCheckPending) return;
     if (!sync.hasSynced || !sync.lines.length) return;
     if (!document.querySelector(SEL.shelf)) return;
     inject();
@@ -528,6 +882,7 @@ function boot() {
     const el = document.querySelector(SEL.title);
     if (!el) return false;
     watchTitle(el);
+    watchPlayerState();
     onSongChange();
     return true;
   };
@@ -536,6 +891,16 @@ function boot() {
     const obs = new MutationObserver(() => { if (tryTitle()) obs.disconnect(); });
     obs.observe(document.body, { childList: true, subtree: true });
   }
+
+  // Belt-and-suspenders against MutationObserver misses during SPA
+  // transitions — auto-advance/next-click song changes have been observed
+  // to leave stale lyrics up indefinitely (until a full page reload) even
+  // with the body-wide observer catch-all in watchForShelf(), meaning
+  // whatever DOM mutation actually signals "song changed" here isn't
+  // reliably one either observer catches. Polling doesn't need to know
+  // which mutation that is — onSongChange() already no-ops immediately
+  // when title/artist haven't changed, so this is cheap insurance.
+  setInterval(onSongChange, 1000);
 }
 
 chrome.storage.local.get(STORAGE_KEY).then(result => {
