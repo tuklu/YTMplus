@@ -164,3 +164,13 @@ footer {
   font-size: 11px;
   color: rgba(255, 255, 255, 0.22);
 }
+
+.row.disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
+.row.disabled:hover,
+.row.disabled:active {
+  background: none;
+}

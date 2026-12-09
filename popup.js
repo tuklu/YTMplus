@@ -5,16 +5,23 @@ const DEFAULTS    = { sync: true, followAlong: false };
 
 let modes = { ...DEFAULTS };
 
+// Follow Along only changes how synced lyrics render, so it means nothing
+// while Synced Lyrics is off.
+const isDisabled = mode => mode === 'followAlong' && !modes.sync;
+
 function render() {
-  ['sync', 'followAlong'].forEach(mode => {
-    document.getElementById(`toggle-${mode}`)
-      ?.classList.toggle('on', !!modes[mode]);
+  document.querySelectorAll('.row[data-mode]').forEach(row => {
+    const mode = row.dataset.mode;
+    row.querySelector('.toggle').classList.toggle('on', !!modes[mode] && !isDisabled(mode));
+    row.classList.toggle('disabled', isDisabled(mode));
+    row.setAttribute('aria-disabled', String(isDisabled(mode)));
   });
 }
 
 document.querySelectorAll('.row[data-mode]').forEach(row => {
   row.addEventListener('click', () => {
     const mode = row.dataset.mode;
+    if (isDisabled(mode)) return;
     modes[mode] = !modes[mode];
     chrome.storage.local.set({ [STORAGE_KEY]: modes });
     render();
