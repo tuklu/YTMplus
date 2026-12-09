@@ -1,0 +1,38 @@
+# YTM+
+
+Time-synced lyrics for YouTube Music, inside YTM's own Lyrics tab. The current
+line lights up as the song plays, clicking a line seeks to it, and Follow Along
+highlights word by word when word timing exists for the song.
+
+Lyrics come from [LRCLib](https://lrclib.net) and KuGou. When YouTube Music has
+its own lyrics for the song, YTM+ checks against them to drop credit lines and
+catch wrong-song matches.
+
+## Install
+
+- Chrome Web Store: coming soon
+- Manual: grab the zip from Releases, unzip, open `chrome://extensions`, turn on
+  Developer mode, "Load unpacked", pick the folder
+
+## Free
+
+YTM+ is free and stays free. The only running cost is the small Cloudflare
+Worker that relays KuGou lookups, and it runs on Cloudflare's free tier
+(100,000 requests a day, one or two per song). If usage ever outgrows that, a donation link may show up to cover the paid tier.
+No features will ever be paywalled.
+
+## Privacy
+
+No accounts, no analytics, nothing stored off your machine. The song title and
+artist are sent to the lyrics providers to find lyrics. Details in
+[PRIVACY.md](PRIVACY.md).
+
+## Contributing
+
+Issues and PRs welcome. [ARCHITECTURE.md](ARCHITECTURE.md) explains how it
+works under the hood and the YouTube Music quirks it works around, so start
+there.
+
+## License
+
+[GPL-3.0-or-later](LICENSE). Not affiliated with YouTube or Google.

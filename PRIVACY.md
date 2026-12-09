@@ -1,0 +1,46 @@
+# Privacy Policy
+
+Last updated: 2026-12-10
+
+YTM+ is a browser extension that shows time-synced lyrics on
+music.youtube.com. It has no accounts, no analytics, no ads and no tracking.
+
+## What it reads
+
+On music.youtube.com only, YTM+ reads:
+
+- the title, artist and length of the song that is playing
+- the playback position, to highlight the current line
+- the lyrics YouTube Music itself shows for the song, if any
+
+The playback position and YouTube Music's lyrics never leave your browser. They
+are only used on the page to sync and to check the fetched lyrics.
+
+## What it sends, and to whom
+
+To find lyrics, the song's title, artist and length are sent to:
+
+- **LRCLib** (`lrclib.net`), a public lyrics database. Its own privacy terms apply.
+- **The YTM+ lyrics relay** (`ytm-lyrics-proxy.jisnukalita.workers.dev`), a
+  Cloudflare Worker run by the YTM+ developer. It forwards the lookup to KuGou
+  (`kugou.com`) and returns the lyrics. It stores nothing and keeps no logs of
+  its own. Cloudflare processes the request as the hosting provider, under its
+  own privacy policy.
+
+Nothing else is sent: no account details, no browsing history, no identifiers.
+As with any web request, these services see your IP address.
+
+## What it stores
+
+Your two settings (Synced Lyrics on or off, Follow Along on or off) are kept in
+your browser's local extension storage. Removing the extension removes them.
+
+## Selling and sharing
+
+No data is sold, shared for advertising, or used for anything except finding
+and showing lyrics.
+
+## Changes and contact
+
+Changes to this policy will be made in this file, with the date above updated.
+Questions: open an issue at https://github.com/tuklu/ytMusicPatch/issues
