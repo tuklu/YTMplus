@@ -12,11 +12,12 @@ export default {
     const url = new URL(request.url);
     const title = url.searchParams.get('title') || '';
     const artist = url.searchParams.get('artist') || '';
+    const duration = Number(url.searchParams.get('duration')) || null;
 
     if (url.pathname === '/lyrics') {
       if (!title) return json({ synced: null }, 400);
       try {
-        const candidate = await findCandidate(title, artist);
+        const candidate = await findCandidate(title, artist, duration);
         const synced = candidate ? await downloadLrc(candidate) : null;
         return json({ synced });
       } catch (e) {
@@ -27,7 +28,7 @@ export default {
     if (url.pathname === '/words') {
       if (!title) return json({ lines: null }, 400);
       try {
-        const candidate = await findCandidate(title, artist);
+        const candidate = await findCandidate(title, artist, duration);
         const lines = candidate ? await downloadKrc(candidate) : null;
         return json({ lines });
       } catch (e) {
@@ -46,19 +47,81 @@ function json(body, status = 200) {
   });
 }
 
-async function findCandidate(title, artist) {
-  const keyword = `${title} ${artist}`.trim();
+async function findCandidate(title, artist, duration) {
+  // KuGou often knows a song only by the alternate title YTM puts in
+  // brackets: "Don't Like Her (그 애 참 싫다)" matches nothing but the artist,
+  // while "그 애 참 싫다" finds it.
+  const keywords = [title, alternateTitle(title)].filter(Boolean).map(t => `${t} ${artist}`.trim());
+  for (const keyword of keywords) {
+    const sq = new URLSearchParams({ format: 'json', keyword, page: '1', pagesize: '10', showtype: '1' });
+    const sr = await fetch(`${KUGOU_SEARCH}?${sq}`);
+    if (!sr.ok) continue;
+    const entry = pickCandidate((await sr.json())?.data?.info || [], duration, title, artist);
+    if (!entry) continue;
 
-  const sq = new URLSearchParams({ format: 'json', keyword, page: '1', pagesize: '1', showtype: '1' });
-  const sr = await fetch(`${KUGOU_SEARCH}?${sq}`);
-  if (!sr.ok) return null;
-  const hash = (await sr.json())?.data?.info?.[0]?.hash;
-  if (!hash) return null;
+    const lq = new URLSearchParams({ ver: '1', man: 'yes', client: 'pc', keyword, hash: entry.hash });
+    const lr = await fetch(`${KUGOU_LYRIC_SEARCH}?${lq}`);
+    if (!lr.ok) return null;
+    return (await lr.json())?.candidates?.[0] || null;
+  }
+  return null;
+}
 
-  const lq = new URLSearchParams({ ver: '1', man: 'yes', client: 'pc', keyword, hash });
-  const lr = await fetch(`${KUGOU_LYRIC_SEARCH}?${lq}`);
-  if (!lr.ok) return null;
-  return (await lr.json())?.candidates?.[0] || null;
+const FEATURE_RE = /^(?:feat|ft|with|prod)\b/i;
+
+function alternateTitle(title) {
+  const inner = title.match(/[(（[]([^)）\]]+)[)）\]]/)?.[1]?.trim();
+  if (!inner || FEATURE_RE.test(inner) || VERSION_MARKER_RE.test(inner)) return null;
+  return inner;
+}
+
+// KuGou's results are relevance-ranked but include alternate versions with
+// the same title (Demo/Live/DJ, "Japanese Ver."), and those can match the
+// track's length exactly: picking purely by closest duration chose
+// "STAY (Japanese Ver.)" at 231s over the original at 230s. A search that
+// misses the title still returns the artist's other hits ("Blueming" for
+// "Don't Like Her"), so a candidate must share a word with the title. Within
+// that, keep KuGou's order and relax length, then version, one at a time.
+// Length never relaxes past LOOSE: lyric videos and remasters run a few
+// seconds off, while a different cut or cover is usually much further out.
+const DURATION_TOLERANCE_S = 3;
+const LOOSE_DURATION_TOLERANCE_S = 15;
+const VERSION_MARKER_RE = /\b(?:ver|version|inst|instrumental|live|remix|sped|slowed|acoustic|dj|demo|karaoke)\b|伴奏|现场|版/i;
+
+const titleWords = s => new Set(s.toLowerCase().replace(/’/g, "'").split(/[^\p{L}\p{N}']+/u).filter(Boolean));
+
+function pickCandidate(info, duration, title, artist) {
+  const shares = (text, words) => [...titleWords(text || '')].some(w => words.has(w));
+  const wantedTitle = titleWords(title), wantedArtist = titleWords(artist);
+  const sharesTitle = entry => shares(entry.songname, wantedTitle);
+  // Same-title songs by other artists exist; the artist is only a preference
+  // because KuGou may name it in another script (BOL4 / 脸红的思春期).
+  const sharesArtist = entry => shares(entry.singername, wantedArtist);
+  const lengthWithin = tolerance => entry => !duration || typeof entry.duration !== 'number' ||
+    Math.abs(entry.duration - duration) <= tolerance;
+  const fitsLength = lengthWithin(DURATION_TOLERANCE_S);
+  const roughlyFitsLength = lengthWithin(LOOSE_DURATION_TOLERANCE_S);
+  const titleHasMarker = VERSION_MARKER_RE.test(title);
+  const isPlainVersion = entry => titleHasMarker || !VERSION_MARKER_RE.test(entry.songname || '');
+
+  const titled = info.filter(sharesTitle);
+  const named = [...titled.filter(sharesArtist), ...titled.filter(e => !sharesArtist(e))];
+  return named.find(e => fitsLength(e) && isPlainVersion(e))
+    || named.find(fitsLength)
+    || named.find(e => roughlyFitsLength(e) && isPlainVersion(e))
+    || null;
+}
+
+// KuGou returns a single placeholder line ("纯音乐，请欣赏" — "instrumental
+// music, please enjoy") instead of a proper 404 when it has no real lyrics
+// for a track. Left as-is, that's still a non-null result, so it would
+// "win" content.js's source race and block LRCLib from getting a fair shot
+// at the same track. Treat it (or any suspiciously line-sparse result) as
+// no match instead.
+const NO_LYRICS_RE = /纯音乐[，,]?\s*请欣赏/;
+function isRealLyrics(text) {
+  const timedLines = text.split('\n').filter(l => /\[\d{2}:\d{2}[.,]\d{2,3}\]/.test(l) && !NO_LYRICS_RE.test(l));
+  return timedLines.length >= 3;
 }
 
 async function downloadLrc(candidate) {
@@ -68,7 +131,9 @@ async function downloadLrc(candidate) {
   const dr = await fetch(`${KUGOU_LYRIC_DOWNLOAD}?${dq}`);
   if (!dr.ok) return null;
   const content = (await dr.json())?.content;
-  return content ? decodeBase64Utf8(content) : null;
+  if (!content) return null;
+  const text = decodeBase64Utf8(content);
+  return isRealLyrics(text) ? text : null;
 }
 
 async function downloadKrc(candidate) {
@@ -143,5 +208,7 @@ function parseKrc(text) {
     }
     if (words.length) lines.push({ time: +m[1] / 1000, duration: +m[2] / 1000, words });
   }
-  return lines.length ? lines : null;
+  // Same reasoning as isRealLyrics() above — a near-empty result is more
+  // likely a placeholder/instrumental match than a real song.
+  return lines.length >= 3 ? lines : null;
 }
