@@ -12,7 +12,8 @@ readonly CHROME="${CHROME-$(command -v chromium || command -v google-chrome-stab
 version=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' manifest.json)
 stage="dist/ytm-plus"
 
-rm -rf dist
+# dist/store holds the Web Store images, so only clear what this script makes.
+rm -rf "$stage" dist/ytm-plus-*
 mkdir -p "$stage"
 cp -r "${FILES[@]}" "$stage/"
 
