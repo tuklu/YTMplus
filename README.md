@@ -29,9 +29,14 @@ artist are sent to the lyrics providers to find lyrics. Details in
 
 ## Contributing
 
-Issues and PRs welcome. [ARCHITECTURE.md](ARCHITECTURE.md) explains how it
-works under the hood and the YouTube Music quirks it works around, so start
-there.
+Open an issue first and discuss the change there; PRs without one may be
+closed. Bug reports help most with the song, artist, and the `[ytsl]` lines
+from the DevTools console on music.youtube.com.
+
+[ARCHITECTURE.md](ARCHITECTURE.md) explains how it works under the hood and
+the YouTube Music quirks it works around, so start there. CI checks syntax,
+the manifest, and that the extension packages; run `scripts/build.sh` locally
+before opening a PR.
 
 ## License
 
