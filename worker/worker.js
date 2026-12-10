@@ -192,19 +192,48 @@ async function inflateDeflate(bytes) {
 
 // Line headers look like "[offsetMs,durationMs]"; each word inside a line
 // is tagged "<offsetMs,durationMs,flag>text", offset relative to the line.
+// KRC carries a [language:] block (base64 JSON). Its type 0 entry romanizes
+// every timed line word by word, aligned with the KRC tokens. Japanese gets
+// real romaji; Korean gets Chinese phonetic characters, useless outside
+// China, so a block that isn't almost all Latin letters is ignored.
+const ROMANIZATION_TYPE = 0;
+const MIN_LATIN_SHARE = 0.9;
+
+function krcRomanization(text) {
+  const block = text.match(/^\[language:([^\]]*)\]/m)?.[1];
+  if (!block) return null;
+  try {
+    const content = JSON.parse(decodeBase64Utf8(block)).content || [];
+    const lines = content.find(c => c.type === ROMANIZATION_TYPE)?.lyricContent;
+    if (!Array.isArray(lines)) return null;
+    const letters = lines.flat().join('').replace(/[^\p{L}]/gu, '');
+    const latin = letters.replace(/[^\p{Script=Latin}]/gu, '');
+    return letters && latin.length / letters.length >= MIN_LATIN_SHARE ? lines : null;
+  } catch {
+    return null;
+  }
+}
+
 function parseKrc(text) {
   const lineRe = /^\[(\d+),(\d+)\]/;
   const wordRe = /<(\d+),(\d+),\d+>([^<[]*)/g;
+  const romanization = krcRomanization(text);
   const lines = [];
+  let timedIndex = -1;
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     const m = lineRe.exec(line);
     if (!m) continue;
+    timedIndex++;
+    const romaji = romanization?.[timedIndex] || [];
     const words = [];
     wordRe.lastIndex = 0;
     let wm;
-    for (const rest = line.slice(m[0].length); (wm = wordRe.exec(rest)) !== null;) {
-      if (wm[3]) words.push({ offset: +wm[1] / 1000, duration: +wm[2] / 1000, text: wm[3] });
+    for (let tokenIndex = 0, rest = line.slice(m[0].length); (wm = wordRe.exec(rest)) !== null; tokenIndex++) {
+      if (!wm[3]) continue;
+      const word = { offset: +wm[1] / 1000, duration: +wm[2] / 1000, text: wm[3] };
+      if (romaji[tokenIndex]) word.romaji = romaji[tokenIndex];
+      words.push(word);
     }
     if (words.length) lines.push({ time: +m[1] / 1000, duration: +m[2] / 1000, words });
   }
