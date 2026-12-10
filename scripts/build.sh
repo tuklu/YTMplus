@@ -6,7 +6,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-readonly FILES=(manifest.json content.js page-bridge.js styles.css popup.html popup.css popup.js icons LICENSE)
+readonly FILES=(manifest.json hanzi-fold.js romanize.js content.js page-bridge.js styles.css popup.html popup.css popup.js icons LICENSE)
 readonly KEY="${YTM_PLUS_KEY:-$HOME/.config/ytm-plus/ytm-plus.pem}"
 readonly CHROME="${CHROME-$(command -v chromium || command -v google-chrome-stable || command -v google-chrome || true)}"
 

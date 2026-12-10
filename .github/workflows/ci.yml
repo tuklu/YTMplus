@@ -37,3 +37,20 @@ jobs:
 
       - name: Package
         run: CHROME= ./scripts/build.sh
+
+      - name: Package contains every file the manifest loads
+        run: |
+          node -e '
+            const fs = require("fs");
+            const { execSync } = require("child_process");
+            const m = JSON.parse(fs.readFileSync("manifest.json", "utf8"));
+            const zip = fs.readdirSync("dist").find(f => f.endsWith(".zip"));
+            const packaged = new Set(execSync(`unzip -Z1 dist/${zip}`).toString().split("\n"));
+            const files = [
+              ...m.content_scripts.flatMap(c => [...(c.js || []), ...(c.css || [])]),
+              m.action.default_popup,
+              ...Object.values(m.icons || {}),
+            ];
+            const missing = files.filter(f => !packaged.has(f));
+            if (missing.length) { console.error("not in the package:", missing.join(", ")); process.exit(1); }
+          '
