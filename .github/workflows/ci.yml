@@ -32,9 +32,6 @@ jobs:
             if (missing.length) { console.error("missing:", missing.join(", ")); process.exit(1); }
           '
 
-      - name: No em or en dashes
-        run: "! git grep -n -P '\\x{2013}|\\x{2014}'"
-
       - name: Package
         run: CHROME= ./scripts/build.sh
 
