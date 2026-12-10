@@ -415,6 +415,62 @@ function activeLineSource() {
   return (modes.followAlong && sync.words && sync.words.length) ? sync.words : sync.lines;
 }
 
+// Sources only sometimes mark instrumental breaks with an empty timed line.
+// Where they don't, a ♪ line is added so the highlight leaves the last sung
+// line during an intro, a long break or an outro.
+const MIN_BREAK_S = 6;
+const MAX_ESTIMATED_LINE_S = 8;
+const SECONDS_PER_SUNG_UNIT = 0.4;
+const KRC_LINE_MATCH_S = 0.5;
+
+const isBreakLine = entry => !entryText(entry).trim();
+
+// When a line stops being sung: KRC gives real line durations (also usable
+// for LRC lines when the word data is loaded); otherwise estimate from the
+// number of syllables (CJK characters) or words.
+function lineEnd(entry) {
+  if (entry.duration) return entry.time + entry.duration;
+  const krcLine = sync.words?.find(k => Math.abs(k.time - entry.time) <= KRC_LINE_MATCH_S);
+  if (krcLine?.duration) return krcLine.time + krcLine.duration;
+  const text = entryText(entry);
+  const cjkChars = (text.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu) || []).length;
+  const latinWords = (text.match(/[\p{Script=Latin}\d']+/gu) || []).length;
+  return entry.time + Math.min(MAX_ESTIMATED_LINE_S, 1.5 + (cjkChars + latinWords) * SECONDS_PER_SUNG_UNIT);
+}
+
+const breakLine = time => ({ time, text: '', words: [] });
+
+function withInstrumentalBreaks(source, songDuration) {
+  if (!source.length) return source;
+  const out = [];
+  if (source[0].time >= MIN_BREAK_S && !isBreakLine(source[0])) out.push(breakLine(0));
+  source.forEach((entry, i) => {
+    out.push(entry);
+    if (isBreakLine(entry)) return;
+    const end = lineEnd(entry);
+    const next = source[i + 1];
+    const resumesAt = next ? next.time : songDuration;
+    if (resumesAt && resumesAt - end >= MIN_BREAK_S && !(next && isBreakLine(next))) out.push(breakLine(end));
+  });
+  return out;
+}
+
+// The rendered list and the highlight loop must index the same array, so the
+// version with breaks is built once and reused until one of its inputs (the
+// lines, the KRC durations, the song length) changes.
+let displayedInputs = {};
+let displayed = [];
+
+function displayedLines() {
+  const inputs = { source: activeLineSource(), words: sync.words, duration: Math.round(getDuration() || 0) };
+  const changed = Object.keys(inputs).some(key => inputs[key] !== displayedInputs[key]);
+  if (changed) {
+    displayedInputs = inputs;
+    displayed = withInstrumentalBreaks(inputs.source, inputs.duration);
+  }
+  return displayed;
+}
+
 const getTitle  = () => document.querySelector(SEL.title)?.textContent?.trim() ?? '';
 const getByline = () => document.querySelector(SEL.byline)?.textContent?.trim() ?? '';
 const getArtist = () => getByline().split('•')[0].trim();
@@ -586,6 +642,7 @@ function romanizedSegments(line, isWordLine) {
   }
 
   const text = entryText(line);
+  if (!text.trim()) return null;
   const kugouLine = sync.words?.find(k => Math.abs(k.time - line.time) <= ROMAJI_MATCH_S && k.words.some(w => w.romaji));
   if (kugouLine && scriptOf(text) !== 'ko') {
     return { from: 'kugou', segments: [{ t: null, text: tidyRomaji(kugouLine.words.map(w => w.romaji ?? '').join('')).trim() }] };
@@ -695,12 +752,12 @@ function inject() {
     return;
   }
 
-  const source = hasLines ? activeLineSource() : null;
+  const source = hasLines ? displayedLines() : null;
   // The mode also covers placeholder states so synced lines arriving later
   // replace a "no lyrics" or static view mounted for the same title.
-  const mode = !hasLines ? (sync.plain ? 'plain' : 'empty') : (source === sync.words ? 'words' : 'lines');
+  const mode = !hasLines ? (sync.plain ? 'plain' : 'empty') : (activeLineSource() === sync.words ? 'words' : 'lines');
   // Romaji arrives with the word data, so its arrival needs a re-render too.
-  const view = `${mode}|${modes.romanize}|${modes.romanize && !!sync.words}`;
+  const view = `${mode}|${modes.romanize}|${modes.romanize && !!sync.words}|${source ? source.length : 0}`;
   if (!justFiltered && sync.injectedFor === sync.title && sync.injectedView === view && document.getElementById(CONTAINER_ID)) return;
 
   const firstMountForSong = sync.injectedFor !== sync.title;
@@ -841,7 +898,7 @@ function tick() {
   const t = getPlayerTime();
   if (t === null) { rafId = requestAnimationFrame(tick); return; }
 
-  const source = activeLineSource();
+  const source = displayedLines();
   let lo = 0, hi = source.length - 1, idx = -1;
   while (lo <= hi) {
     const mid = (lo + hi) >> 1;

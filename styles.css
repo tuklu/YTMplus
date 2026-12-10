@@ -47,6 +47,19 @@ ul.style-scope.ytmusic-carousel {
   letter-spacing: 0.06em;
 }
 
+.ytsl-line.ytsl-instrumental.ytsl-active {
+  color: #ffffff;
+  animation: ytsl-break-pulse 2.4s ease-in-out infinite;
+}
+
+@keyframes ytsl-break-pulse {
+  50% { opacity: 0.45; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ytsl-line.ytsl-instrumental.ytsl-active { animation: none; }
+}
+
 .ytsl-word { transition: color 0.15s ease, font-weight 0.15s ease; }
 
 .ytsl-line.ytsl-active .ytsl-word         { color: rgba(255, 255, 255, 0.45); }
