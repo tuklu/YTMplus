@@ -363,6 +363,15 @@ function isTranslation(entries, referenceLines) {
   return mainScript !== 'latin' && mainShare > 0.5 && referenceShare < 0.05;
 }
 
+const RTL_LETTER_RE = /[\p{Script=Arabic}\p{Script=Hebrew}\p{Script=Syriac}\p{Script=Thaana}\p{Script=Nko}]/u;
+
+// Arabic or Hebrew lyrics read right to left; set per line so ♪ markers and
+// short lines align with the rest of the song.
+function isRightToLeft(text) {
+  const letters = text.match(/\p{L}/gu) || [];
+  return letters.length > 0 && letters.filter(c => RTL_LETTER_RE.test(c)).length / letters.length > 0.5;
+}
+
 function discardSyncedLyrics() {
   sync.lines = [];
   sync.hasSynced = false;
@@ -904,10 +913,14 @@ function inject() {
   const askForPinyin = chineseSong && ['missing', 'downloading', 'failed'].includes(pinyin.state) && pinyin.declinedFor !== sync.title;
   if (askForPinyin) wrap.appendChild(pinyinPrompt());
 
+  const lyricsText = hasLines ? source.map(entryText).join(' ') : sync.plain || '';
+  const lineDirection = isRightToLeft(lyricsText) ? 'rtl' : 'ltr';
+
   if (hasLines) {
     source.forEach((line, i) => {
       const d = document.createElement('div');
       d.className = 'ytsl-line ytsl-future';
+      d.dir = lineDirection;
       d.dataset.i = i;
       d.dataset.t = line.time;
       if (mode === 'words' && line.words.length) {
@@ -940,6 +953,7 @@ function inject() {
     sync.plain.split('\n').forEach(line => {
       const d = document.createElement('div');
       d.className   = 'ytsl-line ytsl-future';
+      d.dir         = lineDirection;
       d.textContent = line;
       wrap.appendChild(d);
     });
