@@ -14,7 +14,7 @@ const CONTAINER_ID = 'ytsl-container';
 const STORAGE_KEY  = 'ytsl-v1';
 const SOURCE_TIMEOUT_MS = 10000;
 
-const DEFAULTS = { sync: true, followAlong: false };
+const DEFAULTS = { sync: true, followAlong: false, romanize: false };
 let modes = { ...DEFAULTS };
 
 function applyModes() {
@@ -92,8 +92,8 @@ async function fetchKuGou(title, artist, duration, signal) {
   });
 }
 
-// Word-level ("follow along") timing only exists via KuGou's KRC format,
-// so this is fetched separately and only when that mode is actually on.
+// Word-level timing and KuGou's romaji only exist in its KRC format, so this
+// is fetched separately and only when Follow Along or romanization is on.
 async function fetchWords(title, artist, duration, signal) {
   try {
     const params = { title, artist };
@@ -373,7 +373,7 @@ const sync = {
   query: { title: '', artist: '', swappable: false },
   lines: [], hasSynced: false, plain: '', source: '', verifiedBy: '',
   words: null, wordsFor: '',
-  currentIdx: -1, hasScrolled: false, injectedFor: '', injectedMode: '',
+  currentIdx: -1, hasScrolled: false, injectedFor: '', injectedMode: '', injectedView: '',
   refFilteredFor: '', refCheckStartedAt: 0, refScoredText: '', staleRefText: '',
   fetchCtrl: null, pending: false,
 };
@@ -391,7 +391,7 @@ const WRONG_SONG_SCORE = 0.3;
 const currentReferenceText = () => (getReferenceLines(document.querySelector(SEL.shelf)) || []).join('\n');
 
 function ensureWordsLoaded() {
-  if (!modes.followAlong || !sync.title || sync.wordsFor === sync.title) return;
+  if ((!modes.followAlong && !modes.romanize) || !sync.title || sync.wordsFor === sync.title) return;
   const title = sync.title;
   sync.wordsFor = title;
   const { title: queryTitle, artist: queryArtist } = sync.query;
@@ -472,6 +472,7 @@ function removeInjected() {
 
   sync.injectedFor  = '';
   sync.injectedMode = '';
+  sync.injectedView = '';
   sync.currentIdx   = -1;
 }
 
@@ -554,6 +555,80 @@ function renderCurrentState() {
   if (isLyricsTabActive()) inject();
 }
 
+// KuGou's KRC lines and LRCLib's lines rarely share exact timestamps.
+const ROMAJI_MATCH_S = 0.5;
+
+const tidyRomaji = text => text.replace(/\s+/g, ' ');
+
+function hasRomanizableScript(source) {
+  return source.some(line => scriptOf(entryText(line)) !== null);
+}
+
+// Romanized segments for one rendered line, each with the time it is sung
+// (null in line mode). KuGou's own romaji wins when it has some for this
+// line (real romaji for Japanese); Korean falls back to the offline
+// romanizer, regrouped per KRC word so it can follow along too.
+function romanizedSegments(line, isWordLine) {
+  if (isWordLine) {
+    if (line.words.some(w => w.romaji)) {
+      return { from: 'kugou', segments: line.words.map(w => ({ t: line.time + w.offset, text: tidyRomaji(w.romaji ?? '') })) };
+    }
+    if (scriptOf(entryText(line)) !== 'ko') return null;
+    const pieces = koreanPieces(entryText(line));
+    let at = 0;
+    const segments = line.words.map(w => {
+      const length = [...w.text].length;
+      const text = pieces.slice(at, at + length).join('');
+      at += length;
+      return { t: line.time + w.offset, text };
+    });
+    return { from: 'local', segments };
+  }
+
+  const text = entryText(line);
+  const kugouLine = sync.words?.find(k => Math.abs(k.time - line.time) <= ROMAJI_MATCH_S && k.words.some(w => w.romaji));
+  if (kugouLine && scriptOf(text) !== 'ko') {
+    return { from: 'kugou', segments: [{ t: null, text: tidyRomaji(kugouLine.words.map(w => w.romaji ?? '').join('')).trim() }] };
+  }
+  if (scriptOf(text) === 'ko') return { from: 'local', segments: [{ t: null, text: romanizeKorean(text) }] };
+  return null;
+}
+
+function appendRomanization(lineEl, romanized) {
+  const roma = document.createElement('div');
+  roma.className = 'ytsl-roma';
+  romanized.segments.forEach(segment => {
+    const span = document.createElement('span');
+    if (segment.t !== null) {
+      span.className = 'ytsl-word';
+      span.dataset.t = segment.t;
+    }
+    span.textContent = segment.text;
+    roma.appendChild(span);
+  });
+  lineEl.appendChild(roma);
+}
+
+// Material Symbols "translate" icon (Apache-2.0), matching YTM's own icon set.
+const TRANSLATE_ICON_PATH = 'M12.87 15.07l-2.54-2.51.03-.03A17.52 17.52 0 0 0 14.07 6H17V4h-7V2H8v2H1v1.99h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11.76-2.04zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2l-4.5-12zm-2.62 7l1.62-4.33L19.12 17h-3.24z';
+
+function romanizationToggle() {
+  const bar = document.createElement('div');
+  bar.className = 'ytsl-toolbar';
+  const button = document.createElement('button');
+  button.className = 'ytsl-roma-toggle';
+  button.classList.toggle('ytsl-on', modes.romanize);
+  button.setAttribute('aria-pressed', String(modes.romanize));
+  button.title = modes.romanize ? 'Hide romanization' : 'Show romanization';
+  button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${TRANSLATE_ICON_PATH}"/></svg>`;
+  button.addEventListener('click', e => {
+    e.stopPropagation();
+    chrome.storage.local.set({ [STORAGE_KEY]: { ...modes, romanize: !modes.romanize } });
+  });
+  bar.appendChild(button);
+  return bar;
+}
+
 function inject() {
   if (!modes.sync) return;
   if (!isPlayerPageOpen()) return;
@@ -624,13 +699,18 @@ function inject() {
   // The mode also covers placeholder states so synced lines arriving later
   // replace a "no lyrics" or static view mounted for the same title.
   const mode = !hasLines ? (sync.plain ? 'plain' : 'empty') : (source === sync.words ? 'words' : 'lines');
-  if (!justFiltered && sync.injectedFor === sync.title && sync.injectedMode === mode && document.getElementById(CONTAINER_ID)) return;
+  // Romaji arrives with the word data, so its arrival needs a re-render too.
+  const view = `${mode}|${modes.romanize}|${modes.romanize && !!sync.words}`;
+  if (!justFiltered && sync.injectedFor === sync.title && sync.injectedView === view && document.getElementById(CONTAINER_ID)) return;
 
   const firstMountForSong = sync.injectedFor !== sync.title;
   removeInjected();
 
   const wrap = document.createElement('div');
   wrap.id = CONTAINER_ID;
+  let romajiFrom = null;
+
+  if (hasLines && hasRomanizableScript(source)) wrap.appendChild(romanizationToggle());
 
   if (hasLines) {
     source.forEach((line, i) => {
@@ -650,6 +730,11 @@ function inject() {
         const text = mode === 'words' ? '' : line.text;
         d.textContent = text || '♪';
         if (!text) d.classList.add('ytsl-instrumental');
+      }
+      const romanized = modes.romanize ? romanizedSegments(line, mode === 'words' && line.words.length > 0) : null;
+      if (romanized) {
+        appendRomanization(d, romanized);
+        if (romanized.from === 'kugou') romajiFrom = 'KuGou';
       }
       d.addEventListener('click', () => seekPlayer(line.time));
       wrap.appendChild(d);
@@ -672,7 +757,7 @@ function inject() {
     wrap.appendChild(d);
   }
 
-  const credits = creditsText(mode);
+  const credits = [creditsText(mode), romajiFrom && `Romanization: ${romajiFrom}`].filter(Boolean).join(' · ');
   if (credits) {
     const d = document.createElement('div');
     d.className   = 'ytsl-credits';
@@ -686,6 +771,7 @@ function inject() {
   if (firstMountForSong) scrollParentOf(wrap)?.scrollTo({ top: 0 });
   sync.injectedFor  = sync.title;
   sync.injectedMode = mode;
+  sync.injectedView = view;
   sync.currentIdx   = -1;
   sync.hasScrolled  = false;
   startHighlight();
@@ -780,7 +866,7 @@ function tick() {
   }
 
   if (sync.injectedMode === 'words' && idx >= 0) {
-    const words = wrap.children[idx]?.querySelectorAll('.ytsl-word');
+    const words = wrap.querySelectorAll('.ytsl-line')[idx]?.querySelectorAll('.ytsl-word');
     words?.forEach(w => w.classList.toggle('ytsl-word-sung', parseFloat(w.dataset.t) <= t));
   }
 

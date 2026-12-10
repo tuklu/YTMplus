@@ -70,3 +70,39 @@ ul.style-scope.ytmusic-carousel {
   color: rgba(255, 255, 255, 0.28);
   user-select: text;
 }
+
+.ytsl-toolbar {
+  position: sticky;
+  top: 0;
+  height: 0;
+  display: flex;
+  justify-content: flex-end;
+  z-index: 2;
+}
+
+.ytsl-roma-toggle {
+  width: 36px;
+  height: 36px;
+  margin-top: 4px;
+  padding: 8px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(33, 33, 33, 0.85);
+  color: rgba(255, 255, 255, 0.5);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.ytsl-roma-toggle:hover { background: rgba(60, 60, 60, 0.95); color: rgba(255, 255, 255, 0.85); }
+.ytsl-roma-toggle.ytsl-on { color: #ffffff; }
+.ytsl-roma-toggle:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }
+.ytsl-roma-toggle svg { width: 20px; height: 20px; display: block; fill: currentColor; }
+
+.ytsl-roma {
+  font-size: 14px;
+  line-height: 1.5;
+  font-weight: 400;
+}
+
+.ytsl-line.ytsl-active .ytsl-roma { color: rgba(255, 255, 255, 0.6); }
+.ytsl-line.ytsl-active .ytsl-roma .ytsl-word.ytsl-word-sung { color: #ffffff; font-weight: 500; }
