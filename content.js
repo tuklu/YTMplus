@@ -195,7 +195,7 @@ function parseLRC(lrc, title, artist) {
     if (isJunkLine(text, title, artist)) continue;
     for (const t of times) out.push({ time: t, text });
   }
-  return stripCreditRuns(out.sort((a, b) => a.time - b.time));
+  return stripCreditRuns(out.sort((a, b) => a.time - b.time), title, artist);
 }
 
 // KuGou wraps the lyrics in a block of "Label：value" credit lines with
@@ -207,8 +207,20 @@ function parseLRC(lrc, title, artist) {
 const CREDIT_SHAPE_RE = /^[^:：]{1,40}[:：]/;
 const LYRIC_RUN = 3;
 
-function stripCreditRuns(entries) {
-  const isCredit = i => CREDIT_SHAPE_RE.test(entryText(entries[i]).trim());
+// A "Title - Artist" header whose sides the source wrote differently from YTM
+// (ロクデナシ for Rokudenashi, 아이유 for IU). One matching side is enough
+// here because only the zones before and after the lyrics are stripped.
+function isHeaderLine(text, title, artist) {
+  const parts = text.split(/\s+[-\u2013\u2014]\s+/);
+  return parts.length >= 2 &&
+    parts.some(part => (title && wordOverlapMatch(part, title)) || (artist && wordOverlapMatch(part, artist)));
+}
+
+function stripCreditRuns(entries, title = '', artist = '') {
+  const isCredit = i => {
+    const text = entryText(entries[i]).trim();
+    return CREDIT_SHAPE_RE.test(text) || isHeaderLine(text, title, artist);
+  };
   const content = entries.map((_, i) => i).filter(i => entryText(entries[i]).trim());
   const isLyricRunAt = k => k + LYRIC_RUN <= content.length &&
     content.slice(k, k + LYRIC_RUN).every(i => !isCredit(i));
@@ -464,7 +476,7 @@ function ensureWordsLoaded() {
     if (sync.title !== title) return;
     // KRC data never goes through parseLRC's cleanup, so it needs the same
     // credit-line/self-reference filtering applied here instead.
-    let filtered = words ? stripCreditRuns(words.filter(entry => !isJunkLine(entryText(entry), queryTitle, queryArtist))) : null;
+    let filtered = words ? stripCreditRuns(words.filter(entry => !isJunkLine(entryText(entry), queryTitle, queryArtist)), queryTitle, queryArtist) : null;
     if (filtered && filtered.length && !isDurationPlausible(filtered, getDuration())) {
       console.debug('[ytsl] word-timed lyrics duration mismatch, discarding');
       filtered = null;
