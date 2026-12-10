@@ -392,7 +392,7 @@ function entryText(entry) {
 // legitimate line that's just phrased/broken differently than the source).
 // `score` is the match density inside that range: if it's low, the boundary
 // itself is unreliable, likely the wrong song's lyrics entirely.
-function matchReferenceRange(entries, referenceLines) {
+function matchReferenceRange(entries, referenceLines, { quiet = false } = {}) {
   const rows = entries.map(entry => {
     const text = entryText(entry).trim();
     if (!text) return { matched: null, matchedRef: null };
@@ -408,7 +408,7 @@ function matchReferenceRange(entries, referenceLines) {
   const score = scored.length ? scored.filter(r => r.matched).length / scored.length : 0;
   const confident = start >= 0 && score >= 0.8;
 
-  logMatchDetail(entries, rows, referenceLines, start, end, score, confident);
+  if (!quiet) logMatchDetail(entries, rows, referenceLines, start, end, score, confident);
 
   if (start < 0) return { entries, confident: false, score: 0 };
   return { entries: entries.slice(start, end + 1), confident, score };
@@ -855,7 +855,7 @@ function inject() {
     } else if (isTranslation(sync.lines, refLines)) {
       console.debug('[ytsl] synced lyrics are a translation, discarding');
       sync.refFilteredFor = sync.title;
-      discardSyncedLyrics();
+      rejectSyncedLyrics(refLines, shelf);
       justFiltered = true;
     // The shelf observer calls this on every DOM mutation while the check is
     // pending, so only rescore when the shelf changed or the grace ran out.
@@ -875,7 +875,7 @@ function inject() {
         sync.refFilteredFor = sync.title;
         if (linesResult.score < WRONG_SONG_SCORE) {
           console.debug(`[ytsl] reference match score ${Math.round(linesResult.score * 100)}% after grace period, discarding`);
-          discardSyncedLyrics();
+          rejectSyncedLyrics(refLines, shelf);
           justFiltered = true;
         }
       }
@@ -995,6 +995,77 @@ function scrollParentOf(el) {
 // LRCLib (the usual race winner) sometimes only has a romanized upload,
 // while KuGou carries the original script. Keeps the romanized lines if
 // KuGou has nothing better.
+const RECOVERY_DURATION_TOLERANCE_S = 15;
+
+const wordEntriesAsLines = entries => entries.map(entry => ({ ...entry, text: entryText(entry) }));
+
+// The lyrics YTM's lyrics rejected may only be one source's pick: LRCLib has
+// mislabeled uploads of another song under YOASOBI's アイドル, while KuGou's
+// word-synced lyrics for it are right. Keep those words if they match, and
+// otherwise search every candidate for one that does.
+function rejectSyncedLyrics(refLines, shelf) {
+  const wordsResult = sync.words?.length ? matchReferenceRange(sync.words, refLines) : null;
+  if (wordsResult?.confident && isDurationPlausible(wordsResult.entries, getDuration())) {
+    console.debug('[ytsl] keeping KuGou word-synced lyrics, which match');
+    sync.words = wordsResult.entries;
+    sync.lines = wordEntriesAsLines(wordsResult.entries);
+    sync.source = 'kugou';
+    sync.verifiedBy = referenceAttribution(shelf);
+    return;
+  }
+  const rejectedSource = sync.source;
+  discardSyncedLyrics();
+  recoverFromReference(sync.title, sync.artist, refLines, rejectedSource);
+}
+
+async function searchLRCLib(title, artist, duration, signal) {
+  const q = new URLSearchParams({ track_name: title, artist_name: artist });
+  const r = await fetch(`https://lrclib.net/api/search?${q}`, { signal: withTimeout(signal) });
+  if (!r.ok) return [];
+  return (await r.json())
+    .filter(item => item.syncedLyrics && (!duration || Math.abs(item.duration - duration) <= RECOVERY_DURATION_TOLERANCE_S))
+    .map(item => ({ source: 'lrclib', lines: parseLRC(item.syncedLyrics, title, artist) }));
+}
+
+async function kugouCandidates(title, artist, duration, signal) {
+  const { synced } = await fetchKuGou(title, artist, duration, signal);
+  return synced ? [{ source: 'kugou', lines: parseLRC(synced, title, artist) }] : [];
+}
+
+// Highest-scoring candidate that confidently matches YTM's lyrics, trimmed
+// to the matched range, or null.
+function bestReferenceMatch(candidates, refLines, duration) {
+  let best = null;
+  for (const candidate of candidates) {
+    if (!candidate.lines.length || !isDurationPlausible(candidate.lines, duration)) continue;
+    const result = matchReferenceRange(candidate.lines, refLines, { quiet: true });
+    if (result.confident && (!best || result.score > best.score)) {
+      best = { source: candidate.source, lines: result.entries, score: result.score };
+    }
+  }
+  return best;
+}
+
+async function recoverFromReference(title, artist, refLines, rejectedSource) {
+  const query = sync.query, duration = getDuration(), signal = sync.fetchCtrl.signal;
+  const searches = [searchLRCLib(query.title, query.artist, duration, signal)];
+  if (rejectedSource !== 'kugou') searches.push(kugouCandidates(query.title, query.artist, duration, signal));
+  const candidates = (await Promise.all(searches.map(search => search.catch(() => [])))).flat();
+  if (sync.title !== title || sync.artist !== artist) return;
+  const best = bestReferenceMatch(candidates, refLines, duration);
+  if (!best) {
+    console.debug(`[ytsl] none of ${candidates.length} other candidates match YTM's lyrics`);
+    return;
+  }
+  console.debug(`[ytsl] switched to ${best.source} lyrics matching YTM's at ${Math.round(best.score * 100)}%`);
+  sync.lines = best.lines;
+  sync.hasSynced = true;
+  sync.source = best.source;
+  sync.verifiedBy = referenceAttribution(document.querySelector(SEL.shelf));
+  removeInjected();
+  renderCurrentState();
+}
+
 async function replaceWithNativeScript(title, artist) {
   if (sync.source === 'kugou') return;
   const query = sync.query;
