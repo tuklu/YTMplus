@@ -1,0 +1,17 @@
+name: Verify store package
+
+# Daily check that the Chrome Web Store serves exactly the tagged source.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - run: ./scripts/verify-store.sh
