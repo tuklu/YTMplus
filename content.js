@@ -230,9 +230,28 @@ function stripCreditRuns(entries) {
 // word overlap rather than requiring an exact string match. Splitting on any
 // punctuation also lines up "HUNTR/X/EJAE" with "HUNTR/X, EJAE" and
 // "宋雨琦 (YUQI)" with "YUQI".
+const CJK_RUN_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+/gu;
+
+// Words to compare lines by. Chinese and Japanese aren't space-separated, so
+// a whole line would be one "word" that matches only an identical line; their
+// text is compared as overlapping character pairs instead, after folding
+// traditional characters to simplified (YTM 瞬間 vs LRCLib 瞬间).
+function matchTokens(text) {
+  const tokens = new Set();
+  for (const word of foldToSimplified(text.toLowerCase()).split(/[^\p{L}\p{N}'’]+/u)) {
+    if (!word) continue;
+    for (const run of word.match(CJK_RUN_RE) || []) {
+      const chars = [...run];
+      if (chars.length === 1) tokens.add(run);
+      for (let i = 0; i + 1 < chars.length; i++) tokens.add(chars[i] + chars[i + 1]);
+    }
+    for (const rest of word.split(CJK_RUN_RE)) if (rest) tokens.add(rest);
+  }
+  return tokens;
+}
+
 function wordOverlapMatch(a, b) {
-  const words = s => new Set(s.toLowerCase().split(/[^\p{L}\p{N}'’]+/u).filter(Boolean));
-  const wa = words(a), wb = words(b);
+  const wa = matchTokens(a), wb = matchTokens(b);
   const [small, big] = wa.size <= wb.size ? [wa, wb] : [wb, wa];
   if (!small.size) return false;
   let hits = 0;

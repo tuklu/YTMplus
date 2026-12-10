@@ -26,7 +26,7 @@
     },
     {
       "matches": ["https://music.youtube.com/*"],
-      "js": ["romanize.js", "content.js"],
+      "js": ["hanzi-fold.js", "romanize.js", "content.js"],
       "css": ["styles.css"],
       "run_at": "document_idle"
     }
