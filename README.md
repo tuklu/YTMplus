@@ -2,7 +2,9 @@
 
 Time-synced lyrics for YouTube Music, inside YTM's own Lyrics tab. The current
 line lights up as the song plays, clicking a line seeks to it, and Follow Along
-highlights word by word when word timing exists for the song.
+highlights word by word when word timing exists for the song. The translate
+button in the panel adds romanization under Korean, Japanese and Chinese
+lyrics (pinyin after a one-time dictionary download).
 
 Lyrics come from [LRCLib](https://lrclib.net) and KuGou. When YouTube Music has
 its own lyrics for the song, YTM+ checks against them to drop credit lines and
@@ -43,3 +45,13 @@ before opening a PR.
 ## License
 
 [GPL-3.0-or-later](LICENSE). Not affiliated with YouTube or Google.
+
+Bundled and served data has its own licenses:
+
+- `hanzi-fold.js` and the pinyin dictionary's character readings come from the
+  [Unicode Unihan database](https://www.unicode.org/charts/unihan.html),
+  [Unicode License v3](https://www.unicode.org/license.txt).
+- The pinyin dictionary's phrase readings come from
+  [CC-CEDICT](https://cc-cedict.org), so the dictionary file
+  (`worker/assets/pinyin-v1.json`) is distributed under
+  [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/).

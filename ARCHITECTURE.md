@@ -6,10 +6,13 @@ loaded as-is.
 | File | Runs in | Job |
 |---|---|---|
 | `content.js` | music.youtube.com, isolated world | everything: song detection, lookup, parsing, verification, rendering, highlighting |
+| `romanize.js` | music.youtube.com, isolated world | Korean romanization, script detection, pinyin lookup |
+| `hanzi-fold.js` | music.youtube.com, isolated world | traditional to simplified Chinese folding for verification (generated) |
 | `page-bridge.js` | music.youtube.com, page world (`"world": "MAIN"`) | relays YTM's player API (time, duration, seek) |
 | `styles.css` | music.youtube.com | lyrics styling |
 | `popup.*` | extension popup | the two toggles, saved to `chrome.storage.local` |
 | `worker/worker.js` | Cloudflare Worker | KuGou lookups (KuGou blocks browser requests) |
+| `worker/assets/` | Cloudflare static assets | the pinyin dictionary (generated) |
 
 ## The flow, one song
 
@@ -40,8 +43,21 @@ loaded as-is.
    - in between: keep as-is (different line breaks, translations, ad-libs)
    - all Latin vs mostly Hangul/Kana/Han: romanized upload, never a wrong
      song; `replaceWithNativeScript()` tries KuGou for the original script
+   - mostly in a script YTM's lyrics barely use (`isTranslation()`): a
+     translation, discarded at once
+
+   Chinese and Japanese have no spaces, so `matchTokens()` compares them as
+   overlapping character pairs, after `foldToSimplified()` (YTM often shows
+   traditional characters where the sources have simplified).
+
+   A rejection isn't the end: `rejectSyncedLyrics()` keeps KuGou's word-synced
+   lyrics if they match on their own, and otherwise `recoverFromReference()`
+   scores LRCLib's search results (and KuGou, if it wasn't the rejected
+   source) against YTM's lyrics and switches to the best confident match.
+   LRCLib's single best match can be a mislabeled upload of another song.
 7. **Highlight.** `tick()` runs on `requestAnimationFrame` and binary-searches
-   the current line using the player time. Clicking a line seeks.
+   the current line using the player time. Clicking a line seeks. Arabic and
+   Hebrew lyrics get `dir="rtl"` per line.
 
 ## YouTube Music quirks (read before changing anything)
 
@@ -79,11 +95,45 @@ KuGou's search results:
 - within 3s of the track length, in KuGou's ranking order
 - skip version markers (Ver., Live, Remix, Sped Up...) the title doesn't have
 - length relaxes to 15s at most
-- `alternateTitle()` retries with the bracketed title, e.g. "그 애 참 싫다" in
-  "Don't Like Her (그 애 참 싫다)"
+- `alternateTitles()` retries with the bracketed title ("그 애 참 싫다" in
+  "Don't Like Her (그 애 참 싫다)") and with each side of a spaced dash ("点線"
+  in "点線 - Dotted Line")
+
+`/words` also carries KuGou's romanization from the KRC `[language:]` block,
+aligned per word. It is kept only when it is almost all Latin: for Korean
+KuGou gives Chinese phonetic characters instead. The worker also serves
+`worker/assets/` as static files, which Cloudflare doesn't count against the
+request limit.
 
 Deploy with `cd worker && bunx wrangler deploy`. Free-tier limits are in the
 README.
+
+## Romanization
+
+The translate button in the panel toggles it. Where it comes from:
+
+- **Japanese**, and Cantonese where KuGou has it: KuGou's own romanization
+  from `/words`.
+- **Korean**: `romanizeKorean()`, Revised Romanization with the sound changes
+  across syllable boundaries (liaison, nasalization, ㄹ rules, aspiration,
+  palatalization). No data file.
+- **Mandarin**: `pinyinPieces()`, a greedy longest match (up to 4 characters)
+  against `pinyin-v1.json`. The file maps every character to its default
+  reading, plus the phrases whose reading differs from those defaults (长大
+  zhǎng dà, 银行 yín háng). It is downloaded once, after the user agrees, and
+  kept in `chrome.storage.local`. A song with any kana is treated as Japanese
+  and gets no pinyin.
+
+Both data files are generated:
+
+```
+scripts/build-pinyin.py      # worker/assets/pinyin-v1.json, then redeploy the worker
+scripts/build-hanzi-fold.py  # hanzi-fold.js
+```
+
+They download Unihan from unicode.org and, for pinyin, CC-CEDICT from mdbg.
+If unicode.org is unreachable, pass `--unihan /usr/share/unicode/Unihan.zip`
+(Arch's `unicode-character-database` package). Licenses are in the README.
 
 ## Debugging
 
