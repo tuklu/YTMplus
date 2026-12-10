@@ -11,7 +11,7 @@ catch wrong-song matches.
 ## Install
 
 - [Chrome Web Store](https://chromewebstore.google.com/detail/hfdghbkkhnlededmkjjmjogbnogflhhk)
-- Manual: grab the zip from [Releases](https://github.com/tuklu/ytMusicPatch/releases),
+- Manual: grab the zip from [Releases](https://github.com/tuklu/YTMplus/releases),
   unzip, open `chrome://extensions`, turn on Developer mode, "Load unpacked",
   pick the folder
 

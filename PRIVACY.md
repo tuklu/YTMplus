@@ -43,4 +43,4 @@ and showing lyrics.
 ## Changes and contact
 
 Changes to this policy will be made in this file, with the date above updated.
-Questions: open an issue at https://github.com/tuklu/ytMusicPatch/issues
+Questions: open an issue at https://github.com/tuklu/YTMplus/issues
