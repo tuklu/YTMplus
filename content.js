@@ -333,6 +333,43 @@ function isScriptMismatch(entries, referenceLines) {
          nonLatinRatio(entries.map(entryText).join(' ')) < 0.05;
 }
 
+const LETTER_SCRIPTS = [
+  ['latin', /\p{Script=Latin}/u],
+  ['han', /\p{Script=Han}/u],
+  ['kana', /[\p{Script=Hiragana}\p{Script=Katakana}]/u],
+  ['hangul', /\p{Script=Hangul}/u],
+  ['cyrillic', /\p{Script=Cyrillic}/u],
+];
+
+// Share of letters per script, e.g. { han: 0.9, latin: 0.1 }.
+function scriptShares(text) {
+  const letters = text.match(/\p{L}/gu) || [];
+  const shares = {};
+  for (const letter of letters) {
+    const script = LETTER_SCRIPTS.find(([, re]) => re.test(letter))?.[0] ?? 'other';
+    shares[script] = (shares[script] || 0) + 1 / letters.length;
+  }
+  return shares;
+}
+
+// Lyrics mostly in a script the song barely uses are a translation: KuGou
+// serves user-uploaded Chinese translations for some foreign songs. Latin
+// lyrics for a non-Latin song are a romanization, handled by isScriptMismatch.
+function isTranslation(entries, referenceLines) {
+  const ours = Object.entries(scriptShares(entries.map(entryText).join(' ')));
+  if (!ours.length) return false;
+  const [mainScript, mainShare] = ours.sort((a, b) => b[1] - a[1])[0];
+  const referenceShare = scriptShares(referenceLines.join(' '))[mainScript] || 0;
+  return mainScript !== 'latin' && mainShare > 0.5 && referenceShare < 0.05;
+}
+
+function discardSyncedLyrics() {
+  sync.lines = [];
+  sync.hasSynced = false;
+  sync.words = null;
+  sync.plain = '';
+}
+
 function entryText(entry) {
   // KRC word tokens carry their own spacing; CJK syllables have none between them.
   return entry.text ?? entry.words.map(w => w.text).join('');
@@ -806,6 +843,11 @@ function inject() {
       console.debug('[ytsl] synced lyrics are romanized, looking for a native-script version');
       sync.refFilteredFor = sync.title;
       replaceWithNativeScript(sync.title, sync.artist);
+    } else if (isTranslation(sync.lines, refLines)) {
+      console.debug('[ytsl] synced lyrics are a translation, discarding');
+      sync.refFilteredFor = sync.title;
+      discardSyncedLyrics();
+      justFiltered = true;
     // The shelf observer calls this on every DOM mutation while the check is
     // pending, so only rescore when the shelf changed or the grace ran out.
     } else if (refText !== sync.refScoredText || graceExpired) {
@@ -824,10 +866,7 @@ function inject() {
         sync.refFilteredFor = sync.title;
         if (linesResult.score < WRONG_SONG_SCORE) {
           console.debug(`[ytsl] reference match score ${Math.round(linesResult.score * 100)}% after grace period, discarding`);
-          sync.lines = [];
-          sync.hasSynced = false;
-          sync.words = null;
-          sync.plain = '';
+          discardSyncedLyrics();
           justFiltered = true;
         }
       }
