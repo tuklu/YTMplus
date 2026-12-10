@@ -116,3 +116,33 @@ function scriptOf(text) {
   if (HAN_RE.test(text)) return 'zh';
   return null;
 }
+
+// Chinese, Hanyu Pinyin with tone marks, one syllable per character. Needs
+// the dictionary the extension downloads on demand (scripts/build-pinyin.py).
+// Longest phrase match first, so multi-reading characters take the reading
+// their word needs (长大 zhǎng dà, 长久 cháng jiǔ).
+const MAX_PINYIN_PHRASE = 4;
+
+function pinyinPieces(text, dictionary) {
+  const chars = [...text];
+  const pieces = [];
+  for (let i = 0; i < chars.length;) {
+    let phraseLength = 0;
+    for (let length = Math.min(MAX_PINYIN_PHRASE, chars.length - i); length >= 2; length--) {
+      const reading = dictionary.phrases[chars.slice(i, i + length).join('')];
+      if (reading) {
+        reading.split(' ').forEach(syllable => pieces.push(`${syllable} `));
+        phraseLength = length;
+        break;
+      }
+    }
+    if (phraseLength) {
+      i += phraseLength;
+      continue;
+    }
+    const reading = dictionary.chars[chars[i]];
+    pieces.push(reading ? `${reading} ` : chars[i]);
+    i++;
+  }
+  return pieces;
+}

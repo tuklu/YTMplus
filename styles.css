@@ -119,3 +119,30 @@ ul.style-scope.ytmusic-carousel {
 
 .ytsl-line.ytsl-active .ytsl-roma { color: rgba(255, 255, 255, 0.6); }
 .ytsl-line.ytsl-active .ytsl-roma .ytsl-word.ytsl-word-sung { color: #ffffff; font-weight: 500; }
+
+.ytsl-pinyin-prompt {
+  margin: 4px 48px 12px 0;
+  padding: 12px 14px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.7);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.ytsl-pinyin-prompt div { display: flex; gap: 8px; margin-top: 10px; }
+
+.ytsl-pinyin-prompt button {
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.ytsl-pinyin-prompt button:first-child { background: #ffffff; color: #0f0f0f; }
+.ytsl-pinyin-prompt button:hover { opacity: 0.85; }
+.ytsl-pinyin-prompt button:focus-visible { outline: 2px solid #ffffff; outline-offset: 2px; }

@@ -639,35 +639,108 @@ function hasRomanizableScript(source) {
   return source.some(line => scriptOf(entryText(line)) !== null);
 }
 
+// Pinyin needs a dictionary (about 300 KB to download, 850 KB stored). It is
+// downloaded once, after the user agrees, and kept in extension storage.
+const PINYIN_KEY = 'ytsl-pinyin-v1';
+const PINYIN_URL = `${PROXY_BASE}/pinyin-v1.json`;
+const PINYIN_DOWNLOAD_KB = 300;
+const pinyin = { state: 'unknown', dictionary: null, declinedFor: '' };
+
+function loadStoredPinyin() {
+  if (pinyin.state !== 'unknown') return;
+  pinyin.state = 'loading';
+  chrome.storage.local.get(PINYIN_KEY).then(result => {
+    pinyin.dictionary = result[PINYIN_KEY] || null;
+    pinyin.state = pinyin.dictionary ? 'ready' : 'missing';
+    renderCurrentState();
+  });
+}
+
+async function downloadPinyin() {
+  pinyin.state = 'downloading';
+  renderCurrentState();
+  try {
+    const r = await fetch(PINYIN_URL);
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    pinyin.dictionary = await r.json();
+    await chrome.storage.local.set({ [PINYIN_KEY]: pinyin.dictionary });
+    pinyin.state = 'ready';
+  } catch (e) {
+    console.warn('[ytsl] pinyin download failed:', e);
+    pinyin.state = 'failed';
+  }
+  renderCurrentState();
+}
+
+// A Japanese song has kanji-only lines too; those must not get pinyin.
+const isChineseSong = source => source.some(l => scriptOf(entryText(l)) === 'zh') && !source.some(l => KANA_RE.test(entryText(l)));
+
+// Offline romanization of one line, one piece per code point, or null.
+function localPieces(text, chineseSong) {
+  const script = scriptOf(text);
+  if (script === 'ko') return { from: 'local', pieces: koreanPieces(text) };
+  if (script === 'zh' && chineseSong && pinyin.state === 'ready') return { from: 'pinyin', pieces: pinyinPieces(text, pinyin.dictionary) };
+  return null;
+}
+
 // Romanized segments for one rendered line, each with the time it is sung
 // (null in line mode). KuGou's own romaji wins when it has some for this
-// line (real romaji for Japanese); Korean falls back to the offline
-// romanizer, regrouped per KRC word so it can follow along too.
-function romanizedSegments(line, isWordLine) {
+// line (real romaji for Japanese); Korean and Chinese fall back to offline
+// romanization, regrouped per KRC word so it can follow along too.
+function romanizedSegments(line, isWordLine, chineseSong) {
+  const text = entryText(line);
+  if (!text.trim() || scriptOf(text) === null) return null;
+
   if (isWordLine) {
     if (line.words.some(w => w.romaji)) {
       return { from: 'kugou', segments: line.words.map(w => ({ t: line.time + w.offset, text: tidyRomaji(w.romaji ?? '') })) };
     }
-    if (scriptOf(entryText(line)) !== 'ko') return null;
-    const pieces = koreanPieces(entryText(line));
+    const local = localPieces(text, chineseSong);
+    if (!local) return null;
     let at = 0;
     const segments = line.words.map(w => {
       const length = [...w.text].length;
-      const text = pieces.slice(at, at + length).join('');
+      const segmentText = tidyRomaji(local.pieces.slice(at, at + length).join(''));
       at += length;
-      return { t: line.time + w.offset, text };
+      return { t: line.time + w.offset, text: segmentText };
     });
-    return { from: 'local', segments };
+    return { from: local.from, segments };
   }
 
-  const text = entryText(line);
-  if (!text.trim()) return null;
   const kugouLine = sync.words?.find(k => Math.abs(k.time - line.time) <= ROMAJI_MATCH_S && k.words.some(w => w.romaji));
-  if (kugouLine && scriptOf(text) !== 'ko') {
+  if (kugouLine && scriptOf(text) === 'ja') {
     return { from: 'kugou', segments: [{ t: null, text: tidyRomaji(kugouLine.words.map(w => w.romaji ?? '').join('')).trim() }] };
   }
-  if (scriptOf(text) === 'ko') return { from: 'local', segments: [{ t: null, text: romanizeKorean(text) }] };
-  return null;
+  const local = localPieces(text, chineseSong);
+  return local ? { from: local.from, segments: [{ t: null, text: tidyRomaji(local.pieces.join('')).trim() }] } : null;
+}
+
+function pinyinPrompt() {
+  const box = document.createElement('div');
+  box.className = 'ytsl-pinyin-prompt';
+  const note = document.createElement('span');
+  const failed = pinyin.state === 'failed';
+  note.textContent = pinyin.state === 'downloading' ? 'Downloading the pinyin dictionary...'
+    : failed ? 'The pinyin dictionary could not be downloaded.'
+    : `Pinyin needs a one-time download of about ${PINYIN_DOWNLOAD_KB} KB, kept on this computer.`;
+  box.appendChild(note);
+  if (pinyin.state === 'downloading') return box;
+
+  const actions = document.createElement('div');
+  const download = document.createElement('button');
+  download.textContent = failed ? 'Try again' : 'Download';
+  download.addEventListener('click', e => { e.stopPropagation(); downloadPinyin(); });
+  const later = document.createElement('button');
+  later.textContent = 'Not now';
+  later.addEventListener('click', e => {
+    e.stopPropagation();
+    pinyin.declinedFor = sync.title;
+    sync.injectedView = '';
+    renderCurrentState();
+  });
+  actions.append(download, later);
+  box.appendChild(actions);
+  return box;
 }
 
 function appendRomanization(lineEl, romanized) {
@@ -776,7 +849,9 @@ function inject() {
   // replace a "no lyrics" or static view mounted for the same title.
   const mode = !hasLines ? (sync.plain ? 'plain' : 'empty') : (activeLineSource() === sync.words ? 'words' : 'lines');
   // Romaji arrives with the word data, so its arrival needs a re-render too.
-  const view = `${mode}|${modes.romanize}|${modes.romanize && !!sync.words}|${source ? source.length : 0}`;
+  const chineseSong = hasLines && modes.romanize && isChineseSong(source);
+  if (chineseSong) loadStoredPinyin();
+  const view = `${mode}|${modes.romanize}|${modes.romanize && !!sync.words}|${source ? source.length : 0}|${chineseSong && pinyin.state}|${pinyin.declinedFor === sync.title}`;
   if (!justFiltered && sync.injectedFor === sync.title && sync.injectedView === view && document.getElementById(CONTAINER_ID)) return;
 
   const firstMountForSong = sync.injectedFor !== sync.title;
@@ -787,6 +862,8 @@ function inject() {
   let romajiFrom = null;
 
   if (hasLines && hasRomanizableScript(source)) wrap.appendChild(romanizationToggle());
+  const askForPinyin = chineseSong && ['missing', 'downloading', 'failed'].includes(pinyin.state) && pinyin.declinedFor !== sync.title;
+  if (askForPinyin) wrap.appendChild(pinyinPrompt());
 
   if (hasLines) {
     source.forEach((line, i) => {
@@ -807,10 +884,11 @@ function inject() {
         d.textContent = text || '♪';
         if (!text) d.classList.add('ytsl-instrumental');
       }
-      const romanized = modes.romanize ? romanizedSegments(line, mode === 'words' && line.words.length > 0) : null;
+      const romanized = modes.romanize ? romanizedSegments(line, mode === 'words' && line.words.length > 0, chineseSong) : null;
       if (romanized) {
         appendRomanization(d, romanized);
-        if (romanized.from === 'kugou') romajiFrom = 'KuGou';
+        if (romanized.from === 'kugou') romajiFrom = 'Romanization: KuGou';
+        if (romanized.from === 'pinyin') romajiFrom = 'Pinyin: CC-CEDICT, Unicode Unihan';
       }
       d.addEventListener('click', () => seekPlayer(line.time));
       wrap.appendChild(d);
@@ -833,7 +911,7 @@ function inject() {
     wrap.appendChild(d);
   }
 
-  const credits = [creditsText(mode), romajiFrom && `Romanization: ${romajiFrom}`].filter(Boolean).join(' · ');
+  const credits = [creditsText(mode), romajiFrom].filter(Boolean).join(' · ');
   if (credits) {
     const d = document.createElement('div');
     d.className   = 'ytsl-credits';
