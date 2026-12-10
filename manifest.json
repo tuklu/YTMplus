@@ -3,7 +3,7 @@
   "name": "YTM+",
   "version": "0.1.0",
   "description": "Time-synced lyrics for YouTube Music.",
-  "permissions": ["storage"],
+  "permissions": ["storage", "unlimitedStorage"],
   "host_permissions": [
     "https://music.youtube.com/*",
     "https://lrclib.net/*",
@@ -26,7 +26,7 @@
     },
     {
       "matches": ["https://music.youtube.com/*"],
-      "js": ["hanzi-fold.js", "romanize.js", "content.js"],
+      "js": ["hanzi-fold.js", "romanize.js", "lyrics-cache.js", "content.js"],
       "css": ["styles.css"],
       "run_at": "document_idle"
     }

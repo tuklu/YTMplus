@@ -467,12 +467,21 @@ const WRONG_SONG_SCORE = 0.3;
 
 const currentReferenceText = () => (getReferenceLines(document.querySelector(SEL.shelf)) || []).join('\n');
 
+// Word timing from the cache, or from the worker (then cached).
+async function loadWords(title, artist, duration, signal) {
+  const cached = await readCachedLyrics(title, artist, duration);
+  if (cached?.words) return cached.words;
+  const words = await fetchWords(title, artist, duration, signal);
+  if (words) writeCachedLyrics(title, artist, duration, { words });
+  return words;
+}
+
 function ensureWordsLoaded() {
   if ((!modes.followAlong && !modes.romanize) || !sync.title || sync.wordsFor === sync.title) return;
   const title = sync.title;
   sync.wordsFor = title;
   const { title: queryTitle, artist: queryArtist } = sync.query;
-  fetchWords(queryTitle, queryArtist, getDuration(), sync.fetchCtrl?.signal ?? new AbortController().signal).then(words => {
+  loadWords(queryTitle, queryArtist, getDuration(), sync.fetchCtrl?.signal ?? new AbortController().signal).then(words => {
     if (sync.title !== title) return;
     // KRC data never goes through parseLRC's cleanup, so it needs the same
     // credit-line/self-reference filtering applied here instead.
@@ -1040,6 +1049,7 @@ function rejectSyncedLyrics(refLines, shelf) {
   const wordsResult = sync.words?.length ? matchReferenceRange(sync.words, refLines) : null;
   if (wordsResult?.confident && isDurationPlausible(wordsResult.entries, getDuration())) {
     console.debug('[ytsl] keeping KuGou word-synced lyrics, which match');
+    writeCachedLyrics(sync.query.title, sync.query.artist, getDuration(), { synced: null, plain: null });
     sync.words = wordsResult.entries;
     sync.lines = wordEntriesAsLines(wordsResult.entries);
     sync.source = 'kugou';
@@ -1047,6 +1057,7 @@ function rejectSyncedLyrics(refLines, shelf) {
     return;
   }
   const rejectedSource = sync.source;
+  evictCachedLyrics(sync.query.title, sync.query.artist);
   discardSyncedLyrics();
   recoverFromReference(sync.title, sync.artist, refLines, rejectedSource);
 }
@@ -1057,12 +1068,12 @@ async function searchLRCLib(title, artist, duration, signal) {
   if (!r.ok) return [];
   return (await r.json())
     .filter(item => item.syncedLyrics && (!duration || Math.abs(item.duration - duration) <= RECOVERY_DURATION_TOLERANCE_S))
-    .map(item => ({ source: 'lrclib', lines: parseLRC(item.syncedLyrics, title, artist) }));
+    .map(item => ({ source: 'lrclib', raw: item.syncedLyrics, lines: parseLRC(item.syncedLyrics, title, artist) }));
 }
 
 async function kugouCandidates(title, artist, duration, signal) {
   const { synced } = await fetchKuGou(title, artist, duration, signal);
-  return synced ? [{ source: 'kugou', lines: parseLRC(synced, title, artist) }] : [];
+  return synced ? [{ source: 'kugou', raw: synced, lines: parseLRC(synced, title, artist) }] : [];
 }
 
 // Highest-scoring candidate that confidently matches YTM's lyrics, trimmed
@@ -1073,7 +1084,7 @@ function bestReferenceMatch(candidates, refLines, duration) {
     if (!candidate.lines.length || !isDurationPlausible(candidate.lines, duration)) continue;
     const result = matchReferenceRange(candidate.lines, refLines, { quiet: true });
     if (result.confident && (!best || result.score > best.score)) {
-      best = { source: candidate.source, lines: result.entries, score: result.score };
+      best = { source: candidate.source, raw: candidate.raw, lines: result.entries, score: result.score };
     }
   }
   return best;
@@ -1091,6 +1102,7 @@ async function recoverFromReference(title, artist, refLines, rejectedSource) {
     return;
   }
   console.debug(`[ytsl] switched to ${best.source} lyrics matching YTM's at ${Math.round(best.score * 100)}%`);
+  writeCachedLyrics(query.title, query.artist, duration, { synced: best.raw, plain: null, source: best.source });
   sync.lines = best.lines;
   sync.hasSynced = true;
   sync.source = best.source;
@@ -1109,6 +1121,7 @@ async function replaceWithNativeScript(title, artist) {
   const native = lines.length && nonLatinRatio(lines.map(entryText).join(' ')) >= 0.3;
   if (!native || !isDurationPlausible(lines, getDuration())) return;
   console.debug('[ytsl] switched to KuGou native-script lyrics');
+  writeCachedLyrics(query.title, query.artist, getDuration(), { synced, plain: null, source: 'kugou' });
   sync.lines = lines;
   sync.source = 'kugou';
   sync.refFilteredFor = '';
@@ -1207,7 +1220,9 @@ async function onSongChange() {
 
   try {
     const query = sync.query;
-    const { synced, plain, source } = await raceSources(query, getDuration(), sync.fetchCtrl.signal);
+    const cached = await readCachedLyrics(query.title, query.artist, getDuration());
+    const fromCache = Boolean(cached?.synced || cached?.plain);
+    const { synced, plain, source } = fromCache ? cached : await raceSources(query, getDuration(), sync.fetchCtrl.signal);
     // raceSources resolves empty instead of rejecting when aborted, so a
     // superseded call must stop here rather than clobber the newer song's state.
     if (sync.title !== title || sync.artist !== artist) return;
@@ -1221,6 +1236,11 @@ async function onSongChange() {
       sync.hasSynced = sync.lines.length > 0;
     }
     sync.plain = plain ? decodeHtmlEntities(plain) : '';
+    if (fromCache) {
+      console.debug(`[ytsl] lyrics from cache (${source})`);
+    } else if (sync.hasSynced || plain) {
+      writeCachedLyrics(query.title, query.artist, getDuration(), { synced: sync.hasSynced ? synced : null, plain: plain || null, source });
+    }
   } catch (e) {
     if (e.name === 'AbortError') return;
     console.warn('[ytsl] fetch error:', e);
@@ -1304,4 +1324,8 @@ chrome.storage.local.get(STORAGE_KEY).then(result => {
   modes = { ...DEFAULTS, ...(result[STORAGE_KEY] || {}) };
   applyModes();
   boot();
+});
+
+sweepLyricsCache().then(removed => {
+  if (removed) console.debug(`[ytsl] removed ${removed} lyrics unplayed for 30 days`);
 });

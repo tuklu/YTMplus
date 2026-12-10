@@ -8,6 +8,7 @@ loaded as-is.
 | `content.js` | music.youtube.com, isolated world | everything: song detection, lookup, parsing, verification, rendering, highlighting |
 | `romanize.js` | music.youtube.com, isolated world | Korean romanization, script detection, pinyin lookup |
 | `hanzi-fold.js` | music.youtube.com, isolated world | traditional to simplified Chinese folding for verification (generated) |
+| `lyrics-cache.js` | music.youtube.com, isolated world | 30-day lyrics cache in `chrome.storage.local` |
 | `page-bridge.js` | music.youtube.com, page world (`"world": "MAIN"`) | relays YTM's player API (time, duration, seek) |
 | `styles.css` | music.youtube.com | lyrics styling |
 | `popup.*` | extension popup | the two toggles, saved to `chrome.storage.local` |
@@ -25,9 +26,18 @@ loaded as-is.
    "(Official Video)"). Uploaded videos are detected by "N views" in the byline:
    the byline is then the uploader's channel, so artist and title are split out
    of "A - B" in the title.
-3. **Fetch.** `raceSources()` queries LRCLib and the worker in parallel. The
-   first synced result wins and the other is cancelled. If nothing is synced,
-   the first plain text is kept as a fallback.
+3. **Fetch.** The lyrics cache is checked first (`readCachedLyrics()`). On a
+   miss, `raceSources()` queries LRCLib and the worker in parallel. The first
+   synced result wins and the other is cancelled. If nothing is synced, the
+   first plain text is kept as a fallback. The result is cached; failed
+   lookups are not, since they can be transient.
+
+   The cache keeps one entry per song (lyrics, source, word timing) plus an
+   index of last-played times. A play resets the song's clock, songs unplayed
+   for 30 days are swept on page load, and entries from another extension
+   version are ignored, so every release starts fresh. The wrong-song check
+   evicts what it rejects and caches what it recovers. The extension asks for
+   `unlimitedStorage` because word timing is 20 to 50 KB per song.
 4. **Parse.** `parseLRC()` plus `stripCreditRuns()`: drops metadata tags,
    "Title - Artist" header lines, `{Member}` tags, and KuGou's block of
    "Label：value" credit lines. Credits are matched by shape, not keywords,

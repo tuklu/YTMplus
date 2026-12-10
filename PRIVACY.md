@@ -36,9 +36,11 @@ As with any web request, these services see your IP address.
 
 ## What it stores
 
-Your settings (Synced Lyrics, Follow Along and romanization, each on or off)
-and, if you downloaded it, the pinyin dictionary are kept in your browser's
-local extension storage. Removing the extension removes them.
+Your settings (Synced Lyrics, Follow Along and romanization, each on or off),
+the pinyin dictionary if you downloaded it, and the lyrics of songs you played
+in the last 30 days are kept in your browser's local extension storage. The
+lyrics are kept so a replay needs no lookup; a song not played for 30 days is
+deleted. Removing the extension removes all of it.
 
 ## Selling and sharing
 
