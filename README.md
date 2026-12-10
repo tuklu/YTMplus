@@ -10,16 +10,18 @@ catch wrong-song matches.
 
 ## Install
 
-- Chrome Web Store: coming soon
-- Manual: grab the zip from Releases, unzip, open `chrome://extensions`, turn on
-  Developer mode, "Load unpacked", pick the folder
+- [Chrome Web Store](https://chromewebstore.google.com/detail/hfdghbkkhnlededmkjjmjogbnogflhhk)
+- Manual: grab the zip from [Releases](https://github.com/tuklu/ytMusicPatch/releases),
+  unzip, open `chrome://extensions`, turn on Developer mode, "Load unpacked",
+  pick the folder
 
 ## Free
 
 YTM+ is free and stays free. The only running cost is the small Cloudflare
 Worker that relays KuGou lookups, and it runs on Cloudflare's free tier
-(100,000 requests a day, one or two per song). If usage ever outgrows that, a donation link may show up to cover the paid tier.
-No features will ever be paywalled.
+(100,000 requests a day, one or two per song). If usage ever outgrows that, a
+donation link may show up to cover the paid tier. No features will ever be
+paywalled.
 
 ## Privacy
 
