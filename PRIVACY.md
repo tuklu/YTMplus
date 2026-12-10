@@ -27,13 +27,18 @@ To find lyrics, the song's title, artist and length are sent to:
   its own. Cloudflare processes the request as the hosting provider, under its
   own privacy policy.
 
+For Chinese pinyin, a dictionary file is downloaded once from the same relay,
+only after you agree to it in the lyrics panel. That request contains nothing
+about you or the song.
+
 Nothing else is sent: no account details, no browsing history, no identifiers.
 As with any web request, these services see your IP address.
 
 ## What it stores
 
-Your two settings (Synced Lyrics on or off, Follow Along on or off) are kept in
-your browser's local extension storage. Removing the extension removes them.
+Your settings (Synced Lyrics, Follow Along and romanization, each on or off)
+and, if you downloaded it, the pinyin dictionary are kept in your browser's
+local extension storage. Removing the extension removes them.
 
 ## Selling and sharing
 
