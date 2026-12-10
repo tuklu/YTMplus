@@ -48,10 +48,10 @@ function json(body, status = 200) {
 }
 
 async function findCandidate(title, artist, duration) {
-  // KuGou often knows a song only by the alternate title YTM puts in
-  // brackets: "Don't Like Her (그 애 참 싫다)" matches nothing but the artist,
-  // while "그 애 참 싫다" finds it.
-  const keywords = [title, alternateTitle(title)].filter(Boolean).map(t => `${t} ${artist}`.trim());
+  // KuGou often knows a song only by one of the titles YTM combines:
+  // "Don't Like Her (그 애 참 싫다)" and "点線 - Dotted Line" match nothing
+  // but the artist, while "그 애 참 싫다" and "点線" find them.
+  const keywords = [title, ...alternateTitles(title)].map(t => `${t} ${artist}`.trim());
   for (const keyword of keywords) {
     const sq = new URLSearchParams({ format: 'json', keyword, page: '1', pagesize: '10', showtype: '1' });
     const sr = await fetch(`${KUGOU_SEARCH}?${sq}`);
@@ -68,11 +68,18 @@ async function findCandidate(title, artist, duration) {
 }
 
 const FEATURE_RE = /^(?:feat|ft|with|prod)\b/i;
+const NOT_A_TITLE_RE = /\b(?:remaster(?:ed)?|edit|from|op|ed|ost|theme)\b/i;
+const MAX_ALTERNATE_TITLES = 2;
 
-function alternateTitle(title) {
-  const inner = title.match(/[(（[]([^)）\]]+)[)）\]]/)?.[1]?.trim();
-  if (!inner || FEATURE_RE.test(inner) || VERSION_MARKER_RE.test(inner)) return null;
-  return inner;
+// Alternate titles inside brackets or on either side of a spaced dash,
+// skipping featured artists and version or edition notes.
+function alternateTitles(title) {
+  const bracketed = title.match(/[(（[]([^)）\]]+)[)）\]]/)?.[1];
+  const dashParts = title.replace(/[(（[][^)）\]]*[)）\]]/g, '').split(/\s+[-–—]\s+/);
+  const candidates = [bracketed, ...(dashParts.length > 1 ? dashParts : [])]
+    .map(t => t?.trim())
+    .filter(t => t && t !== title && !FEATURE_RE.test(t) && !VERSION_MARKER_RE.test(t) && !NOT_A_TITLE_RE.test(t));
+  return [...new Set(candidates)].slice(0, MAX_ALTERNATE_TITLES);
 }
 
 // KuGou's results are relevance-ranked but include alternate versions with
