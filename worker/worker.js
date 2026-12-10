@@ -75,7 +75,7 @@ const MAX_ALTERNATE_TITLES = 2;
 // skipping featured artists and version or edition notes.
 function alternateTitles(title) {
   const bracketed = title.match(/[(（[]([^)）\]]+)[)）\]]/)?.[1];
-  const dashParts = title.replace(/[(（[][^)）\]]*[)）\]]/g, '').split(/\s+[-–—]\s+/);
+  const dashParts = title.replace(/[(（[][^)）\]]*[)）\]]/g, '').split(/\s+[-\u2013\u2014]\s+/);
   const candidates = [bracketed, ...(dashParts.length > 1 ? dashParts : [])]
     .map(t => t?.trim())
     .filter(t => t && t !== title && !FEATURE_RE.test(t) && !VERSION_MARKER_RE.test(t) && !NOT_A_TITLE_RE.test(t));
