@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Packages the extension: dist/ytm-plus-<version>.zip for the Chrome Web Store
-# and a signed dist/ytm-plus-<version>.crx for self-hosted installs.
+# Packages the extension: dist/ytm-plus-<version>.zip for the Chrome Web Store,
+# a signed dist/ytm-plus-<version>.crx for self-hosted installs, and
+# dist/SHA256SUMS covering both packages and every file inside them.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
@@ -13,15 +14,28 @@ version=$(sed -n 's/^ *"version": *"\([^"]*\)".*/\1/p' manifest.json)
 stage="dist/ytm-plus"
 
 # dist/store holds the Web Store images, so only clear what this script makes.
-rm -rf "$stage" dist/ytm-plus-*
+rm -rf "$stage" dist/ytm-plus-* dist/SHA256SUMS
 mkdir -p "$stage"
 cp -r "${FILES[@]}" "$stage/"
 
 (cd "$stage" && zip -qr "../ytm-plus-$version.zip" .)
 echo "dist/ytm-plus-$version.zip"
 
+# manifest.json is left out of the per-file sums: the Web Store adds an
+# update_url to it, so the store's copy never matches (verify-store.sh
+# compares it field by field instead).
+write_checksums() {
+  (
+    cd dist
+    sha256sum ytm-plus-"$version".*
+    find ytm-plus -type f ! -name manifest.json | sort | xargs sha256sum
+  ) > dist/SHA256SUMS
+  echo "dist/SHA256SUMS"
+}
+
 if [[ -z "$CHROME" ]]; then
   echo "skipping .crx: CHROME is empty or no browser was found" >&2
+  write_checksums
   exit 0
 fi
 
@@ -37,3 +51,4 @@ fi
 [[ -f dist/ytm-plus.crx ]] || { echo "crx packing failed" >&2; exit 1; }
 mv dist/ytm-plus.crx "dist/ytm-plus-$version.crx"
 echo "dist/ytm-plus-$version.crx"
+write_checksums
