@@ -704,14 +704,26 @@ const PINYIN_URL = `${PROXY_BASE}/pinyin-v1.json`;
 const PINYIN_DOWNLOAD_KB = 300;
 const pinyin = { state: 'unknown', dictionary: null, declinedFor: '' };
 
+// After the extension is updated or reloaded, the copy of this script still
+// running in an open tab is cut off: every chrome.* call throws "Extension
+// context invalidated". Lyrics keep working (plain fetches), so settings and
+// the dictionary fall back to this page's memory until it is refreshed.
+const extensionAlive = () => Boolean(chrome.runtime?.id);
+
 function loadStoredPinyin() {
   if (pinyin.state !== 'unknown') return;
+  if (!extensionAlive()) {
+    pinyin.state = 'missing';
+    return;
+  }
   pinyin.state = 'loading';
-  chrome.storage.local.get(PINYIN_KEY).then(result => {
-    pinyin.dictionary = result[PINYIN_KEY] || null;
-    pinyin.state = pinyin.dictionary ? 'ready' : 'missing';
-    renderCurrentState();
-  });
+  chrome.storage.local.get(PINYIN_KEY)
+    .then(result => result[PINYIN_KEY] || null, () => null)
+    .then(dictionary => {
+      pinyin.dictionary = dictionary;
+      pinyin.state = dictionary ? 'ready' : 'missing';
+      renderCurrentState();
+    });
 }
 
 async function downloadPinyin() {
@@ -721,8 +733,11 @@ async function downloadPinyin() {
     const r = await fetch(PINYIN_URL);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     pinyin.dictionary = await r.json();
-    await chrome.storage.local.set({ [PINYIN_KEY]: pinyin.dictionary });
     pinyin.state = 'ready';
+    if (extensionAlive()) {
+      await chrome.storage.local.set({ [PINYIN_KEY]: pinyin.dictionary })
+        .catch(e => console.warn('[ytsl] pinyin dictionary not saved, kept for this page:', e));
+    }
   } catch (e) {
     console.warn('[ytsl] pinyin download failed:', e);
     pinyin.state = 'failed';
@@ -830,7 +845,13 @@ function romanizationToggle() {
   button.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${TRANSLATE_ICON_PATH}"/></svg>`;
   button.addEventListener('click', e => {
     e.stopPropagation();
-    chrome.storage.local.set({ [STORAGE_KEY]: { ...modes, romanize: !modes.romanize } });
+    const next = { ...modes, romanize: !modes.romanize };
+    if (extensionAlive()) {
+      chrome.storage.local.set({ [STORAGE_KEY]: next });
+      return;
+    }
+    modes = next;
+    applyModes();
   });
   bar.appendChild(button);
   return bar;
