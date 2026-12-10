@@ -1,0 +1,97 @@
+name: Release
+
+# Push a vX.Y.Z tag matching manifest.json's version: builds the packages,
+# publishes the GitHub Release, and submits the zip to the Chrome Web Store
+# for review (it goes live automatically once approved).
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+  id-token: write
+
+env:
+  CWS_API: https://chromewebstore.googleapis.com
+  ITEM: publishers/${{ vars.CWS_PUBLISHER_ID }}/items/hfdghbkkhnlededmkjjmjogbnogflhhk
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Tag matches manifest version
+        env:
+          PUBLISHER_ID: ${{ vars.CWS_PUBLISHER_ID }}
+        run: |
+          if [[ -z "$PUBLISHER_ID" ]]; then
+            echo "::error::repository variable CWS_PUBLISHER_ID is not set"
+            exit 1
+          fi
+          version=$(jq -r .version manifest.json)
+          if [[ "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match manifest.json version $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Build
+        env:
+          CRX_KEY: ${{ secrets.CRX_KEY }}
+        run: |
+          if [[ -n "$CRX_KEY" ]]; then
+            printf '%s\n' "$CRX_KEY" > "$RUNNER_TEMP/key.pem"
+            YTM_PLUS_KEY="$RUNNER_TEMP/key.pem" CHROME="$(command -v google-chrome)" ./scripts/build.sh
+          else
+            echo "::warning::CRX_KEY secret not set, releasing without a .crx"
+            CHROME= ./scripts/build.sh
+          fi
+
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            dist/ytm-plus-"$VERSION".* dist/SHA256SUMS
+
+      - uses: google-github-actions/auth@v3
+        id: google
+        with:
+          workload_identity_provider: projects/772132217079/locations/global/workloadIdentityPools/github-actions-pool/providers/github-provider
+          service_account: extension-cicd-sa@ytmplus.iam.gserviceaccount.com
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/chromewebstore
+
+      - name: Upload to Chrome Web Store
+        env:
+          TOKEN: ${{ steps.google.outputs.access_token }}
+        run: |
+          state=$(curl -sS --fail-with-body -X POST \
+            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/zip" \
+            --data-binary @"dist/ytm-plus-$VERSION.zip" \
+            "$CWS_API/upload/v2/$ITEM:upload" | tee /dev/stderr | jq -r .uploadState)
+          for _ in $(seq 24); do
+            [[ "$state" == IN_PROGRESS ]] || break
+            sleep 5
+            state=$(curl -sS --fail-with-body -H "Authorization: Bearer $TOKEN" \
+              "$CWS_API/v2/$ITEM:fetchStatus" | jq -r .lastAsyncUploadState)
+          done
+          if [[ "$state" != SUCCEEDED ]]; then
+            echo "::error::upload ended in state $state"
+            exit 1
+          fi
+
+      - name: Submit for review
+        env:
+          TOKEN: ${{ steps.google.outputs.access_token }}
+        run: |
+          response=$(curl -sS --fail-with-body -X POST \
+            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+            -d '{"publishType":"DEFAULT_PUBLISH"}' "$CWS_API/v2/$ITEM:publish")
+          echo "$response"
+          state=$(jq -r .state <<< "$response")
+          case "$state" in
+            PENDING_REVIEW|PUBLISHED|STAGED) echo "Chrome Web Store: $state" ;;
+            *) echo "::error::publish ended in state $state"; exit 1 ;;
+          esac

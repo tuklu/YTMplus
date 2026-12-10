@@ -95,8 +95,27 @@ what.
 ## Building
 
 `scripts/build.sh` writes `dist/ytm-plus-<version>.zip` (for the Chrome Web
-Store) and a signed `.crx`. The signing key defaults to
+Store), a signed `.crx`, and `dist/SHA256SUMS`. The signing key defaults to
 `~/.config/ytm-plus/ytm-plus.pem`, override with `YTM_PLUS_KEY`, and is created
 on first run. Keep it safe and out of the repo: it determines the extension ID
-for self-hosted installs.
-`CHROME= scripts/build.sh` builds the zip only (what CI does).
+for self-hosted installs. `CHROME= scripts/build.sh` builds the zip only (what
+CI does).
+
+## Releasing
+
+1. Bump `version` in `manifest.json` and commit.
+2. Tag and push: `git tag -a vX.Y.Z -m vX.Y.Z && git push origin main --follow-tags`.
+
+`.github/workflows/release.yml` then builds, creates the GitHub Release with
+the packages and `SHA256SUMS`, uploads the zip to the Chrome Web Store and
+submits it for review; it goes live once approved. It logs in to Google
+through Workload Identity Federation, so there is no key in the repo. It needs
+the repository variable `CWS_PUBLISHER_ID`, and the secret `CRX_KEY` (the
+signing key) to attach a `.crx`.
+
+## Verifying the store package
+
+`scripts/verify-store.sh` downloads what the Chrome Web Store serves and checks
+every file against the matching tag's source. The store adds a signature
+(`_metadata/`) and an `update_url` in `manifest.json`; nothing else may differ.
+A daily workflow runs the same check.
