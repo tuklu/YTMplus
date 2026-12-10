@@ -1,3 +1,7 @@
 name = "ytm-lyrics-proxy"
 main = "worker.js"
 compatibility_date = "2026-07-31"
+
+# Static files (the pinyin dictionary). Served before the Worker runs.
+[assets]
+directory = "./assets"

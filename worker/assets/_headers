@@ -1,0 +1,4 @@
+# The extension fetches these from music.youtube.com, so they need CORS.
+/*
+  Access-Control-Allow-Origin: *
+  Cache-Control: public, max-age=86400
